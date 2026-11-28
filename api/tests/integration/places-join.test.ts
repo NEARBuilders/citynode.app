@@ -15,7 +15,7 @@ import {
 import { buildPlacesCatalog, seedPlacesInto } from "@/seed/places-catalog";
 import { nodesTestingDatabase } from "@/services/nodes";
 import pluginDevConfig from "../../plugin.dev";
-import { authedContext, getPluginClient, teardown } from "../setup";
+import { authedContext, getPluginClient, orgContext, teardown } from "../setup";
 
 const databaseUrl = await vi.hoisted(async () => {
   const external = process.env.JOIN_CODE_TEST_DATABASE_URL?.trim();
@@ -51,6 +51,7 @@ const adminMembershipCalls: Array<{
 }> = [];
 const hiddenMemberOrgs = new Set<string>();
 let failNextCodeCreation = false;
+let failNextOrganizationUpdate = false;
 let beforeNextOrganization: (() => Promise<unknown>) | null = null;
 
 function rememberMember(organizationId: string, userId: string, role: string) {
@@ -73,6 +74,34 @@ function callerIds(clientContext: Record<string, unknown>): string[] {
   return ids;
 }
 
+function isPlatformAdmin(clientContext: Record<string, unknown>): boolean {
+  return (clientContext.user as { role?: string } | undefined)?.role === "admin";
+}
+
+function managesAs(clientContext: Record<string, unknown>, organizationId: string): boolean {
+  return callerIds(clientContext).some((id) =>
+    (memberRoles.get(organizationId)?.get(id) ?? "")
+      .split(",")
+      .some((entry) => entry.trim() === "admin" || entry.trim() === "owner"),
+  );
+}
+
+function renameOrganization(organizationId: string, slug: string | undefined) {
+  const org = orgsBySlug.get(organizationId);
+  if (!org) throw new ORPCError("NOT_FOUND");
+  if (failNextOrganizationUpdate) {
+    failNextOrganizationUpdate = false;
+    throw new Error("organization update failed");
+  }
+  if (slug !== undefined) {
+    if ([...orgsBySlug.values()].some((other) => other.id !== org.id && other.slug === slug)) {
+      throw new ORPCError("CONFLICT", { message: "Organization slug already taken" });
+    }
+    org.slug = slug;
+  }
+  return org;
+}
+
 function authStubFor(context: unknown) {
   const userId = (context as { userId?: string }).userId ?? "anonymous";
   return {
@@ -83,10 +112,11 @@ function authStubFor(context: unknown) {
           const pending = beforeNextOrganization;
           beforeNextOrganization = null;
           if (pending) await pending();
-          const id = `org-${input.slug}`;
-          if (orgsBySlug.has(id)) {
+          if ([...orgsBySlug.values()].some((org) => org.slug === input.slug)) {
             throw new ORPCError("CONFLICT", { message: "Organization already exists" });
           }
+          const base = `org-${input.slug}`;
+          const id = orgsBySlug.has(base) ? `${base}-${orgsBySlug.size}` : base;
           orgsBySlug.set(id, { id, name: input.name, slug: input.slug });
           return orgsBySlug.get(id)!;
         },
@@ -94,6 +124,30 @@ function authStubFor(context: unknown) {
           deletedOrganizations.push(input.organizationId);
           orgsBySlug.delete(input.organizationId);
           return { success: true };
+        },
+        adminGetOrganizationFull: async (input: { organizationId: string }) => {
+          if (!isPlatformAdmin(clientContext)) throw new ORPCError("FORBIDDEN");
+          const org = orgsBySlug.get(input.organizationId);
+          if (!org) throw new ORPCError("NOT_FOUND");
+          return { ...org, members: [], invitations: [] };
+        },
+        adminUpdateOrganization: async (input: {
+          organizationId: string;
+          data: { slug?: string };
+        }) => {
+          if (!isPlatformAdmin(clientContext)) throw new ORPCError("FORBIDDEN");
+          return renameOrganization(input.organizationId, input.data.slug);
+        },
+        getFullOrganization: async (input: { organizationId?: string }) => {
+          const org = orgsBySlug.get(input.organizationId ?? "");
+          if (!org) return null;
+          if (!managesAs(clientContext, org.id)) throw new ORPCError("FORBIDDEN");
+          return { ...org, members: [], invitations: [] };
+        },
+        updateOrganization: async (input: { organizationId?: string; data: { slug?: string } }) => {
+          const organizationId = input.organizationId ?? "";
+          if (!managesAs(clientContext, organizationId)) throw new ORPCError("FORBIDDEN");
+          return renameOrganization(organizationId, input.data.slug);
         },
         addMember: async (input: { userId: string; role: string; organizationId: string }) => {
           rememberMember(input.organizationId, input.userId, input.role);
@@ -374,6 +428,15 @@ async function ensurePlace(slug: string, name: string) {
     .where(eq(placesTable.slug, slug));
   if (!place) throw new Error(`missing place ${slug}`);
   return place.id;
+}
+
+async function tenantOfNode(nodeId: string) {
+  const [row] = await testingDb()
+    .select({ tenant: tenantsTable })
+    .from(nodesTable)
+    .innerJoin(tenantsTable, eq(tenantsTable.id, nodesTable.tenantId))
+    .where(eq(nodesTable.id, nodeId));
+  return row?.tenant;
 }
 
 async function forgetJoinCode(slug: string) {
@@ -906,6 +969,73 @@ describe("places activation + join flow", () => {
     } finally {
       organizerOnly.delete("org-senegal");
     }
+  });
+
+  it("lets a place start again after a platform admin removes its community", async () => {
+    await ensurePlace("mali", "Mali");
+    const starter = await getPluginClient(authedContext("mali-starter"));
+    const first = await starter.activateCommunity({ place: "mali" });
+    expect(first.alreadyActivated).toBe(false);
+
+    const admin = await getPluginClient(
+      orgContext("restart-admin", "org-platform-desk", "admin", "admin"),
+    );
+    await expect(admin.deleteNode({ nodeId: first.nodeId })).resolves.toEqual({ success: true });
+    expect(orgsBySlug.get(first.organizationId)?.slug).toBe(`archived-${first.nodeId}`);
+    expect(deletedOrganizations).not.toContain(first.organizationId);
+
+    const restarted = await starter.activateCommunity({ place: "mali" });
+    expect(restarted).toMatchObject({ slug: "mali", alreadyActivated: false });
+    expect(restarted.nodeId).not.toBe(first.nodeId);
+    expect(restarted.organizationId).not.toBe(first.organizationId);
+    expect(orgsBySlug.get(restarted.organizationId)?.slug).toBe("mali");
+    expect(await tenantOfNode(restarted.nodeId)).toMatchObject({
+      accountId: "mali.v1.citynode.near",
+      orgId: restarted.organizationId,
+      status: "active",
+      deletedAt: null,
+    });
+  });
+
+  it("keeps the community when its handle can't be freed, so removal can be retried", async () => {
+    await ensurePlace("niger", "Niger");
+    const starter = await getPluginClient(authedContext("niger-starter"));
+    const started = await starter.activateCommunity({ place: "niger" });
+    const admin = await getPluginClient(
+      orgContext("retry-admin", "org-platform-desk", "admin", "admin"),
+    );
+
+    failNextOrganizationUpdate = true;
+    await expect(admin.deleteNode({ nodeId: started.nodeId })).rejects.toBeDefined();
+    expect(orgsBySlug.get(started.organizationId)?.slug).toBe("niger");
+    expect(await tenantOfNode(started.nodeId)).toMatchObject({ status: "active" });
+
+    await admin.deleteNode({ nodeId: started.nodeId });
+    expect(orgsBySlug.get(started.organizationId)?.slug).toBe(`archived-${started.nodeId}`);
+    const restarted = await starter.activateCommunity({ place: "niger" });
+    expect(restarted).toMatchObject({ slug: "niger", alreadyActivated: false });
+  });
+
+  it("lets a place start again after an official community's own admin removes it", async () => {
+    await ensurePlace("chad", "Chad");
+    const starter = await getPluginClient(authedContext("chad-starter"));
+    const started = await starter.activateCommunity({ place: "chad" });
+    const tenant = await tenantOfNode(started.nodeId);
+    await testingDb()
+      .update(tenantsTable)
+      .set({ accountId: "chad-dao.sputnik-dao.near", ownerKind: "dao" })
+      .where(eq(tenantsTable.id, tenant!.id));
+    rememberMember(started.organizationId, "chad-admin", "admin");
+
+    const orgAdmin = await getPluginClient(
+      orgContext("chad-admin", started.organizationId, "admin"),
+    );
+    await orgAdmin.deleteNode({ nodeId: started.nodeId });
+    expect(orgsBySlug.get(started.organizationId)?.slug).toBe(`archived-${started.nodeId}`);
+
+    const restarted = await starter.activateCommunity({ place: "chad" });
+    expect(restarted).toMatchObject({ slug: "chad", alreadyActivated: false });
+    expect(restarted.organizationId).not.toBe(started.organizationId);
   });
 
   it("rejects unknown places", async () => {

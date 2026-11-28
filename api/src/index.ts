@@ -662,6 +662,59 @@ export default createPlugin.withPlugins<PluginsClient>()({
           error instanceof ORPCError ? error : new ORPCError("INTERNAL_SERVER_ERROR", { message }),
       });
 
+    const freeCommunityHandle = (
+      context: {
+        reqHeaders?: ConstructorParameters<typeof Headers>[0];
+        userId: string;
+        user?: AuthContext["user"];
+      },
+      node: NodeRecord,
+    ) =>
+      Effect.gen(function* () {
+        const services = yield* ApiServices;
+        const organizationId = node.orgId;
+        if (!organizationId || !node.placeId || node.kind === PLATFORM_NODE_KIND) {
+          return Effect.void;
+        }
+        const sharing = yield* services.nodes.list({
+          orgId: organizationId,
+          includePlatform: true,
+        });
+        if (sharing.some((other) => other.id !== node.id)) return Effect.void;
+        const auth = yield* memberAuthClient(context);
+        const platformAdmin = context.user?.role === "admin";
+        const current = yield* callAuth(async () => {
+          try {
+            return platformAdmin
+              ? (await auth.adminGetOrganizationFull({ organizationId })).slug
+              : ((await auth.getFullOrganization({ organizationId }))?.slug ?? null);
+          } catch (error) {
+            if (error instanceof ORPCError && error.code === "NOT_FOUND") return null;
+            throw error;
+          }
+        }, "Could not read the community's organization");
+        const archived = `archived-${node.id}`;
+        if (!current || current === archived) return Effect.void;
+        const setSlug = (slug: string) =>
+          callAuth(
+            () =>
+              platformAdmin
+                ? auth.adminUpdateOrganization({ organizationId, data: { slug } })
+                : auth.updateOrganization({ organizationId, data: { slug } }),
+            "Could not free the community's handle",
+          );
+        yield* setSlug(archived);
+        return setSlug(current).pipe(
+          Effect.asVoid,
+          Effect.catchCause((cause) =>
+            Effect.logWarning("[API] Could not restore the community's handle", {
+              organizationId,
+              cause,
+            }),
+          ),
+        );
+      });
+
     const readPlatformStations = (context: {
       reqHeaders?: ConstructorParameters<typeof Headers>[0];
       userId: string;
@@ -2615,7 +2668,10 @@ export default createPlugin.withPlugins<PluginsClient>()({
             resource: "node",
             platformAdminOnly: true,
           });
-          const deleted = yield* services.nodes.delete(input.nodeId);
+          const restoreHandle = yield* freeCommunityHandle(context, node);
+          const deleted = yield* services.nodes
+            .delete(input.nodeId)
+            .pipe(Effect.tapError(() => restoreHandle));
           if (!deleted) {
             return yield* Effect.fail(
               errors.NOT_FOUND({
