@@ -107,22 +107,20 @@ function refuseOtherDao(linkedAccountId: string | null | undefined, daoAccountId
   }
 }
 
-// Read-only: refuses a community already linked to another DAO before anything is approved or
-// changed. The auth record is only readable by members, so a hidden record is skipped here and
-// checked again by `linkOfficialDao` once the reviewer is an admin.
 export async function assertOfficialDaoLinkable(
   auth: AuthClient,
-  input: { community: NodeRecord & { orgId: string }; daoAccountId: string },
+  input: {
+    community: NodeRecord & { orgId: string };
+    daoAccountId: string;
+    reviewerUserId: string;
+  },
 ) {
   refuseOtherDao(officialDaoOf(input.community)?.daoAccountId, input.daoAccountId);
-  const linked = await auth.getDao({ organizationId: input.community.orgId }).catch((error) => {
-    if (isHidden(error)) return null;
-    throw error;
-  });
-  refuseOtherDao(linked?.daoAccountId, input.daoAccountId);
+  await ensureOrganizationAdmin(auth, input.community.orgId, input.reviewerUserId);
+  const linked = await auth.getDao({ organizationId: input.community.orgId });
+  refuseOtherDao(linked.daoAccountId, input.daoAccountId);
 }
 
-// Idempotent: safe to run again for an approved application whose linking failed part-way.
 export async function linkOfficialDao(
   deps: OfficialApplicationDeps,
   auth: AuthClient,

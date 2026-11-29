@@ -230,6 +230,7 @@ beforeAll(async () => {
       { slug: "sokoto", name: "Sokoto", label: "city" },
       { slug: "maiduguri", name: "Maiduguri", label: "city" },
       { slug: "zaria", name: "Zaria", label: "city" },
+      { slug: "kebbi", name: "Kebbi", label: "city" },
     ]);
   });
   await getPluginClient(undefined, {
@@ -252,6 +253,7 @@ beforeAll(async () => {
     "sokoto",
     "maiduguri",
     "zaria",
+    "kebbi",
   ]) {
     await activator.activateCommunity({ place });
   }
@@ -355,10 +357,11 @@ describe("Official Application approval", () => {
       { userId: "late-reviewer", role: "admin", organizationId: "org-benin-city" },
     ]);
     const pages = calls.listMembers.filter((call) => call.organizationId === "org-benin-city");
-    expect(pages).toEqual([
+    const scan = [
       { organizationId: "org-benin-city", limit: 100, offset: 0 },
       { organizationId: "org-benin-city", limit: 100, offset: 100 },
-    ]);
+    ];
+    expect(pages).toEqual([...scan, ...scan]);
   });
 
   it("makes a member admin when a page shift hides them and adding them conflicts", async () => {
@@ -541,7 +544,6 @@ describe("Official Application approval", () => {
     failingApprovals.delete("sokoto");
 
     expect(calls.linkDao).toEqual([]);
-    expect(calls.adminAddMember).toEqual([]);
     expect(orgs.get("org-sokoto")?.metadata.daoAccountId).toBeUndefined();
     expect(await visitorDao("sokoto")).toBeNull();
     expect(proposals.get("sokoto")?.reviewStatus).toBe("pending");
@@ -587,6 +589,28 @@ describe("Official Application approval", () => {
     });
     expect(orgs.get("org-maiduguri")?.roles.get("maiduguri-applicant")).toBe("admin");
     expect(proposals.get("maiduguri")?.reviewStatus).toBe("approved");
+  });
+
+  it("refuses before approving when a different DAO is linked only in the auth record", async () => {
+    proposals.set("kebbi", application("kebbi"));
+    orgs.get("org-kebbi")!.metadata = {
+      daoAccountId: "treasury-test.sputnik-dao.testnet",
+      daoNetwork: "testnet",
+    };
+    const admin = await getPluginClient(authedContext("outside-reviewer", "admin"));
+    expect(orgs.get("org-kebbi")?.members.has("outside-reviewer")).toBe(false);
+
+    await expect(
+      admin.approveOfficialApplication({
+        proposalId: "prop-kebbi",
+        entityId: "kebbi",
+        expectedUpdatedAt: savedAt,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    expect(proposals.get("kebbi")?.reviewStatus).toBe("pending");
+    expect(calls.linkDao).toEqual([]);
+    expect(orgs.get("org-kebbi")?.metadata.daoAccountId).toBe("treasury-test.sputnik-dao.testnet");
   });
 
   it("is a no-op to approve an application that is already approved and linked", async () => {

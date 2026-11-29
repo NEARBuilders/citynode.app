@@ -2483,8 +2483,6 @@ export default createPlugin.withPlugins<PluginsClient>()({
               }),
             );
           }
-          // An approved application is one whose linking failed after the approval went through.
-          // Running approve again finishes the job, so only a rejected one is final.
           if (proposal.reviewStatus !== "pending" && proposal.reviewStatus !== "approved") {
             return yield* Effect.fail(
               new ORPCError("BAD_REQUEST", { message: "This application is already decided" }),
@@ -2494,14 +2492,13 @@ export default createPlugin.withPlugins<PluginsClient>()({
             try: () => parseOfficialApplication(proposal.payload, proposal.entityId),
             catch: failure("Could not read the application"),
           });
-          // Everything that can refuse the approval is checked before it, because the approval
-          // (with expectedUpdatedAt) is the lock: once it goes through nobody can decline it.
           const community = yield* Effect.tryPromise({
             try: async () => {
               const resolved = await resolveApplicationCommunity(services, application);
               await assertOfficialDaoLinkable(auth, {
                 community: resolved,
                 daoAccountId: application.accountId,
+                reviewerUserId,
               });
               return resolved;
             },
