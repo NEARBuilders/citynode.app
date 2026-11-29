@@ -39,7 +39,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { AppMessageId, AppTranslator } from "@/i18n/catalogs";
-import { AppActionError, appErrorMessage } from "@/i18n/error-message";
+import { AppActionError, appErrorMessage, isConflictError } from "@/i18n/error-message";
 import { useAppTranslation } from "@/i18n/runtime";
 import { invalidateTenantQueries, tenantBindingsQueryOptions } from "@/lib/queries/tenants";
 import { ListSkeleton, RowMenu } from "../-admin-ui";
@@ -72,18 +72,37 @@ export function NodeBindings({ tenantId, gateway }: { tenantId: string; gateway:
   const [removing, setRemoving] = useState<Binding | null>(null);
   const bindingsQuery = useQuery(tenantBindingsQueryOptions(apiClient, tenantId));
   const mutation = useMutation({
-    mutationFn: async ({ binding, action }: { binding: Binding; action: "remove" | "verify" }) => {
+    mutationFn: async ({
+      binding,
+      action,
+    }: {
+      binding: Binding;
+      action: "remove" | "verify" | "primary";
+    }) => {
       if (action === "remove") await apiClient.deleteBinding({ tenantId, bindingId: binding.id });
-      else await apiClient.verifyCustomDomain({ tenantId, bindingId: binding.id });
+      else if (action === "primary") {
+        await apiClient.setPrimaryBinding({ tenantId, bindingId: binding.id });
+      } else await apiClient.verifyCustomDomain({ tenantId, bindingId: binding.id });
     },
     onSuccess: async (_, { action }) => {
       await invalidateTenantQueries(queryClient);
       setRemoving(null);
       toast.success(
-        action === "remove" ? translate("admin.domainRemoved") : translate("admin.domainVerified"),
+        translate(
+          action === "remove"
+            ? "admin.domainRemoved"
+            : action === "primary"
+              ? "admin.domain.primarySet"
+              : "admin.domainVerified",
+        ),
       );
     },
-    onError: (error: Error) => toast.error(appErrorMessage(error, translate)),
+    onError: (error: Error, { action }) =>
+      toast.error(
+        action === "remove" && isConflictError(error)
+          ? translate("admin.domain.removePrimaryBlocked")
+          : appErrorMessage(error, translate),
+      ),
   });
 
   return (
@@ -122,6 +141,24 @@ export function NodeBindings({ tenantId, gateway }: { tenantId: string; gateway:
             const isAlias = !binding.hostname.includes(".");
             const hostname = isAlias ? `${binding.hostname}.${gateway}` : binding.hostname;
             const needsVerification = !isAlias && !binding.isVerified;
+            const hasOtherDomains = (bindingsQuery.data?.length ?? 0) > 1;
+            const rowActions = [
+              ...(!binding.isPrimary && !needsVerification
+                ? [
+                    {
+                      label: translate("admin.domain.makePrimary"),
+                      disabled: mutation.isPending,
+                      onSelect: () => mutation.mutate({ binding, action: "primary" as const }),
+                    },
+                  ]
+                : []),
+              {
+                label: translate("common.remove"),
+                destructive: true,
+                disabled: mutation.isPending || (binding.isPrimary && hasOtherDomains),
+                onSelect: () => setRemoving(binding),
+              },
+            ];
             const verifying =
               mutation.isPending &&
               mutation.variables?.binding.id === binding.id &&
@@ -158,14 +195,7 @@ export function NodeBindings({ tenantId, gateway }: { tenantId: string; gateway:
                 <ItemActions>
                   <RowMenu
                     label={translate("common.actionsNamed", { name: hostname ?? "" })}
-                    actions={[
-                      {
-                        label: translate("common.remove"),
-                        destructive: true,
-                        disabled: mutation.isPending,
-                        onSelect: () => setRemoving(binding),
-                      },
-                    ]}
+                    actions={rowActions}
                   />
                 </ItemActions>
                 {needsVerification && (

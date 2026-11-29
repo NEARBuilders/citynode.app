@@ -435,6 +435,24 @@ export const administrationMessages = createMessageCatalogs(["en", "es", "fr", "
     "域名已添加，需要进行 DNS 验证",
   ],
   "admin.domainRemoved": ["Domain removed", "Dominio eliminado", "Domaine supprimé", "域名已移除"],
+  "admin.domain.makePrimary": [
+    "Make primary",
+    "Hacer principal",
+    "Définir comme principal",
+    "设为主域名",
+  ],
+  "admin.domain.primarySet": [
+    "Primary domain updated",
+    "Dominio principal actualizado",
+    "Domaine principal mis à jour",
+    "主域名已更新",
+  ],
+  "admin.domain.removePrimaryBlocked": [
+    "Make another domain primary before removing this one.",
+    "Haz principal otro dominio antes de quitar este.",
+    "Définissez un autre domaine comme principal avant de retirer celui-ci.",
+    "请先将另一个域名设为主域名，再移除此域名。",
+  ],
   "admin.domainRemoveNamed": [
     "{hostname} will stop routing to this tenant, for every node that shares it.",
     "{hostname} dejará de dirigir a este sitio para todos los nodos que lo comparten.",
