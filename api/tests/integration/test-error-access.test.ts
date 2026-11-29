@@ -25,4 +25,17 @@ describe("testError", () => {
     });
     await expect(admin.testError({ kind: "conflict" })).rejects.toMatchObject({ code: "CONFLICT" });
   });
+
+  it("is not found in production, even for a platform admin", async () => {
+    const admin = await getPluginClient(authedContext("test-error-prod-admin", "admin"));
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      await expect(admin.testError({ kind: "internal" })).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+    } finally {
+      process.env.NODE_ENV = previous;
+    }
+  });
 });

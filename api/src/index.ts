@@ -3028,6 +3028,9 @@ export default createPlugin.withPlugins<PluginsClient>()({
         .use(requireAuth)
         .use(requireAdmin)
         .handler(async ({ input }) => {
+          if (process.env.NODE_ENV === "production") {
+            throw new ORPCError("NOT_FOUND", { message: "Not found" });
+          }
           switch (input.kind) {
             case "unauthorized":
               throw new ORPCError("UNAUTHORIZED", {
