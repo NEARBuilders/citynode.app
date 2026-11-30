@@ -2398,14 +2398,14 @@ export default createPlugin.withPlugins<PluginsClient>()({
         return { success: true as const };
       }),
 
-      setPrimaryBinding: builder.setPrimaryBinding
-        .use(requireAuth)
-        .use(requireOrgRole("admin"))
-        .effect(function* ({ input, context }) {
-          const services = yield* ApiServices;
-          yield* authorizedTenant(services, input, context);
-          return yield* services.tenants.setPrimaryBinding(input.tenantId, input.bindingId);
-        }),
+      setPrimaryBinding: builder.setPrimaryBinding.use(requireAuth).effect(function* ({
+        input,
+        context,
+      }) {
+        const services = yield* ApiServices;
+        yield* authorizedTenant(services, input, context);
+        return yield* services.tenants.setPrimaryBinding(input.tenantId, input.bindingId);
+      }),
 
       resolveBindingByHostname: builder.resolveBindingByHostname.effect(function* ({ input }) {
         const services = yield* ApiServices;

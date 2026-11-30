@@ -21,7 +21,8 @@ async function fixture() {
   const admin = await getPluginClient(
     orgContext(userId, `bind-org-${id}`, "admin", undefined, accountId),
   );
-  return { id, tenant, primary, owner, admin };
+  const platformAdmin = await getPluginClient(authedContext(`bind-root-${id}`, "admin"));
+  return { id, tenant, primary, owner, admin, platformAdmin };
 }
 
 describe("deleteBinding and the primary domain", () => {
@@ -65,6 +66,34 @@ describe("deleteBinding and the primary domain", () => {
     expect(await owner.listTenantBindingsForTenant({ tenantId: tenant.id })).toMatchObject([
       { id: second.id, isPrimary: true },
     ]);
+  });
+
+  it("lets a community owner make another domain primary", async () => {
+    const { id, tenant, owner } = await fixture();
+    const second = await owner.createBinding({
+      tenantId: tenant.id,
+      hostname: `second-${id}.citynode.app`,
+    });
+
+    await owner.setPrimaryBinding({ tenantId: tenant.id, bindingId: second.id });
+
+    expect(
+      (await owner.listTenantBindingsForTenant({ tenantId: tenant.id })).find((b) => b.isPrimary),
+    ).toMatchObject({ id: second.id });
+  });
+
+  it("lets a platform admin with no active community make another domain primary", async () => {
+    const { id, tenant, owner, platformAdmin } = await fixture();
+    const second = await owner.createBinding({
+      tenantId: tenant.id,
+      hostname: `second-${id}.citynode.app`,
+    });
+
+    await platformAdmin.setPrimaryBinding({ tenantId: tenant.id, bindingId: second.id });
+
+    expect(
+      (await owner.listTenantBindingsForTenant({ tenantId: tenant.id })).find((b) => b.isPrimary),
+    ).toMatchObject({ id: second.id });
   });
 
   it("still lets the only domain be removed", async () => {
