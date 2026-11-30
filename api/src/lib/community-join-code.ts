@@ -56,15 +56,31 @@ function managesOrganization(role: string): boolean {
   return role.split(",").some((entry) => entry.trim() === "owner" || entry.trim() === "admin");
 }
 
+type MintResult = { code: string } | { code: null; cause: unknown };
+
+function causeOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function logJoinCodeFailure(
+  message: string,
+  details: Record<string, unknown>,
+  expected = false,
+): Promise<void> {
+  const log = expected ? Effect.logDebug : Effect.logWarning;
+  return Effect.runPromise(log(`[JoinCode] ${message}`, details));
+}
+
 async function mintAsPlatformAdmin(
   auth: AuthClient,
   input: StandingJoinTarget,
-): Promise<string | null> {
+  denial: unknown,
+): Promise<MintResult> {
   let undo: (() => Promise<unknown>) | null = null;
   try {
     const session = await auth.getSession();
     const userId = session.user?.id;
-    if (session.user?.role !== "admin" || !userId) return null;
+    if (session.user?.role !== "admin" || !userId) return { code: null, cause: denial };
     const existingRole = await auth
       .getActiveMemberRole({ organizationId: input.organizationId })
       .then((result) => result.role)
@@ -94,9 +110,9 @@ async function mintAsPlatformAdmin(
         });
     }
     const created = await createStandingJoinCode(auth, input);
-    return created.code;
-  } catch {
-    return null;
+    return { code: created.code };
+  } catch (error) {
+    return { code: null, cause: error };
   } finally {
     if (undo) {
       const revert = undo;
@@ -114,21 +130,21 @@ async function mintAsPlatformAdmin(
   }
 }
 
-async function mintJoinCode(
-  clients: AuthClient[],
-  input: StandingJoinTarget,
-): Promise<string | null> {
+async function mintJoinCode(clients: AuthClient[], input: StandingJoinTarget): Promise<MintResult> {
+  let failure: MintResult = { code: null, cause: new Error("The auth plugin is not available") };
   for (const auth of clients) {
     try {
       const created = await createStandingJoinCode(auth, input);
-      return created.code;
+      return { code: created.code };
     } catch (error) {
+      failure = { code: null, cause: error };
       if (!denied(error)) continue;
-      const elevated = await mintAsPlatformAdmin(auth, input);
-      if (elevated) return elevated;
+      const elevated = await mintAsPlatformAdmin(auth, input, error);
+      if (elevated.code !== null) return elevated;
+      failure = elevated;
     }
   }
-  return null;
+  return failure;
 }
 
 const ensuring = new Map<string, Promise<string | null>>();
@@ -137,20 +153,36 @@ let backfillInFlight: Promise<void> | null = null;
 let backfillReadyAt = 0;
 let adminBackfillReadyAt = 0;
 
-async function repairCommunityJoinCode(
+async function attachMinted(
   nodes: NodesService,
   clients: AuthClient[],
-  node: JoinCodeCommunity,
-): Promise<string | null> {
+  node: JoinCodeCommunity & { orgId: string },
+): Promise<MintResult> {
   const minted = await mintJoinCode(clients, {
-    organizationId: node.orgId ?? "",
+    organizationId: node.orgId,
     slug: node.slug,
     name: node.name || node.slug,
   });
-  if (!minted) return null;
-  await Effect.runPromise(nodes.attachJoinCodeIfMissing(node.id, minted));
+  if (minted.code === null) return minted;
+  await Effect.runPromise(nodes.attachJoinCodeIfMissing(node.id, minted.code));
   const stored = await Effect.runPromise(nodes.getById(node.id));
-  return stored ? storedJoinCode(stored.metadata) : null;
+  const code = stored ? storedJoinCode(stored.metadata) : null;
+  return code ? { code } : { code: null, cause: new Error("The join code was not saved") };
+}
+
+async function repairCommunityJoinCode(
+  nodes: NodesService,
+  clients: AuthClient[],
+  node: JoinCodeCommunity & { orgId: string },
+): Promise<string | null> {
+  const outcome = await attachMinted(nodes, clients, node);
+  if (outcome.code !== null) return outcome.code;
+  await logJoinCodeFailure(
+    "could not repair a community's join code",
+    { nodeId: node.id, cause: causeOf(outcome.cause) },
+    denied(outcome.cause),
+  );
+  return null;
 }
 
 async function afterSharedRepair(
@@ -174,7 +206,8 @@ export function ensureCommunityJoinCode(
 ): Promise<string | null> {
   const existing = storedJoinCode(node.metadata);
   if (existing) return Promise.resolve(existing);
-  if (!node.orgId || node.kind === PLATFORM_NODE_KIND || clients.length === 0) {
+  const orgId = node.orgId;
+  if (!orgId || node.kind === PLATFORM_NODE_KIND || clients.length === 0) {
     return Promise.resolve(null);
   }
   const pending = ensuring.get(node.id);
@@ -189,10 +222,14 @@ export function ensureCommunityJoinCode(
     settle(code);
     return code;
   };
-  return repairCommunityJoinCode(nodes, clients, node)
+  return repairCommunityJoinCode(nodes, clients, { ...node, orgId })
     .then((code) => finish(code))
-    .catch((error: unknown) => {
+    .catch(async (error: unknown) => {
       finish(null);
+      await logJoinCodeFailure("could not repair a community's join code", {
+        nodeId: node.id,
+        cause: causeOf(error),
+      });
       throw error;
     });
 }
@@ -227,6 +264,12 @@ export function backfillCommunityJoinCodes(
       const code = await ensureCommunityJoinCode(nodes, clients, node).catch(() => null);
       if (!code) unrepaired += 1;
     }
+    if (unrepaired > 0) {
+      await logJoinCodeFailure("backfill left communities without a join code", {
+        unrepaired,
+        missing: missing.length,
+      });
+    }
     coolDown(unrepaired === 0 || caller.platformAdmin === true);
   })();
   backfillInFlight = run.finally(() => {
@@ -241,4 +284,43 @@ export function scheduleCommunityJoinCodeBackfill(
   caller: BackfillCaller = {},
 ): void {
   void backfillCommunityJoinCodes(nodes, clients, caller).catch(() => undefined);
+}
+
+export interface RepairedCommunityJoin {
+  nodeId: string;
+  orgId: string;
+  joinCodeId: string;
+}
+
+export async function repairCommunityJoinForAdmin(
+  nodes: NodesService,
+  clients: AuthClient[],
+  nodeId: string,
+): Promise<RepairedCommunityJoin> {
+  await ensuring.get(nodeId)?.catch(() => null);
+  const found = await Effect.runPromise(nodes.getById(nodeId));
+  if (!found || found.kind === PLATFORM_NODE_KIND) {
+    throw new ORPCError("NOT_FOUND", {
+      message: "Community not found",
+      data: { resource: "node", resourceId: nodeId },
+    });
+  }
+  const node = found.orgId ? found : await Effect.runPromise(nodes.linkOrgFromTenant(nodeId));
+  const orgId = node?.orgId;
+  if (!node || !orgId) {
+    throw new ORPCError("CONFLICT", {
+      message: "This community has no organization: neither its node nor its site is linked to one",
+      data: { nodeId },
+    });
+  }
+  const existing = storedJoinCode(node.metadata);
+  if (existing) return { nodeId, orgId, joinCodeId: existing };
+  const outcome = await attachMinted(nodes, clients, { ...node, orgId });
+  if (outcome.code === null) {
+    throw new ORPCError("INTERNAL_SERVER_ERROR", {
+      message: `Could not create the join code: ${causeOf(outcome.cause)}`,
+      data: { nodeId },
+    });
+  }
+  return { nodeId, orgId, joinCodeId: outcome.code };
 }
