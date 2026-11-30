@@ -433,9 +433,9 @@ describe("TenantsService — domain bindings", () => {
       svc.verifyCustomDomain(tenant.id, binding.id),
     );
     expect(error).toMatchObject({ code: "BAD_REQUEST" });
-    expect(
-      await runService(layer, (svc) => svc.resolveBindingByHostname("acme.com")),
-    ).toMatchObject({ isVerified: false, verifiedAt: null });
+    expect(await runService(layer, (svc) => svc.listBindingsForTenant(tenant.id))).toMatchObject([
+      { isVerified: false, verifiedAt: null },
+    ]);
     expect(await runService(layer, (svc) => svc.listBindings)).toEqual([]);
   });
 
@@ -476,18 +476,27 @@ describe("TenantsService — domain bindings", () => {
     ).toMatchObject({ code: "NOT_FOUND" });
   });
 
-  it("resolveBindingByHostname returns the binding for a hostname", async () => {
+  it("resolveBindingByHostname answers only from a verified binding", async () => {
     const layer = freshLayer();
-    const tenant = await runService(layer, (svc) => svc.createTenant(tenantBase));
-    await runService(layer, (svc) =>
-      svc.createBinding({ tenantId: tenant.id, hostname: "acme.com" }),
+    const squatter = await runService(layer, (svc) => svc.createTenant(tenantBase));
+    const owner = await runService(layer, (svc) =>
+      svc.createTenant({ ...tenantBase, accountId: "owner.near", orgId: "org-owner" }),
     );
+    await runService(layer, (svc) =>
+      svc.createBinding({ tenantId: squatter.id, hostname: "acme.com" }),
+    );
+    const binding = await runService(layer, (svc) =>
+      svc.createBinding({ tenantId: owner.id, hostname: "acme.com" }),
+    );
+    const resolve = (hostname: string) =>
+      runService(layer, (svc) => svc.resolveBindingByHostname(hostname));
+    expect(await resolve("acme.com")).toBeNull();
 
-    const found = await runService(layer, (svc) => svc.resolveBindingByHostname("acme.com"));
-    expect(found?.tenantId).toBe(tenant.id);
+    vi.mocked(resolveTxt).mockResolvedValue([[`everything-verify=${binding.verificationToken}`]]);
+    await runService(layer, (svc) => svc.verifyCustomDomain(owner.id, binding.id));
 
-    const missing = await runService(layer, (svc) => svc.resolveBindingByHostname("nope.com"));
-    expect(missing).toBeNull();
+    expect(await resolve("acme.com")).toMatchObject({ id: binding.id, tenantId: owner.id });
+    expect(await resolve("nope.com")).toBeNull();
   });
 });
 
@@ -624,6 +633,9 @@ describe("TenantsService — reserved gateway hostnames", () => {
     expect(await runService(layer, (svc) => svc.listBindingsForTenant(first.id))).toMatchObject([
       { id: held.id },
     ]);
+    expect(await runService(layer, (svc) => svc.resolveBindingByHostname(hostname))).toMatchObject({
+      id: held.id,
+    });
   });
 
   it.each([

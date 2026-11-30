@@ -842,8 +842,8 @@ export const contract = oc.router({
       path: "/tenants/bindings/resolve",
       summary: "Resolve a binding by hostname",
       description:
-        "Public — returns the binding record for a hostname (used by the host resolver). " +
-        "The DNS verification token is never included.",
+        "Public — returns the binding that holds a hostname: a verified one, or the holder of a " +
+        "platform alias or platform hostname. The DNS verification token is never included.",
     })
     .input(z.object({ hostname: z.string() }))
     .output(TenantBindingPublicSchema.nullable()),

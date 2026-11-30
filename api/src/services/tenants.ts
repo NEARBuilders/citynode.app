@@ -556,11 +556,7 @@ export const TenantsLive = Layer.effect(
       resolveBindingByHostname: Effect.fn("TenantsService.resolveBindingByHostname")(
         function* (hostname) {
           const [row] = yield* query(() =>
-            db
-              .select()
-              .from(domainBindingsTable)
-              .where(eq(domainBindingsTable.hostname, hostname))
-              .limit(1),
+            db.select().from(domainBindingsTable).where(holderOf(hostname)).limit(1),
           );
           return row ? toBindingRecord(row) : null;
         },

@@ -215,6 +215,21 @@ describe("User-owned tenant spawn", () => {
     });
   });
 
+  describe("unverified bindings", () => {
+    it("leaves a custom domain available to its owner", async () => {
+      const squatter = await getPluginClient(spawnContext("squatter", "squatter.near"));
+      const owner = await getPluginClient(spawnContext("domain-owner", "domain-owner.near"));
+      const hostname = "events.victim-brand.org";
+      await squatter.spawnTenant({ name: "Squatter", hostname });
+
+      expect((await owner.bindingPreflight({ hostname })).hostname.available).toBe(true);
+      expect(await owner.resolveBindingByHostname({ hostname })).toBeNull();
+
+      const spawned = await owner.spawnTenant({ name: "Owner", hostname });
+      expect(spawned.binding).toMatchObject({ hostname, isPrimary: true, isVerified: false });
+    });
+  });
+
   describe("hostname format", () => {
     it("accepts a hostname over 64 characters when every label is valid", async () => {
       const c = await getPluginClient(spawnContext("long-host", "long-host.near"));
