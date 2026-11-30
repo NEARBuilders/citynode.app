@@ -8,6 +8,12 @@ import { z } from "zod";
 import { contract, type EventOnboardingCodeSchema } from "./contract";
 import { DatabaseLive } from "./db/layer";
 import { activateCommunity } from "./lib/activate-community";
+import {
+  memberMatches,
+  organizationDeleteRefusal,
+  organizationLinks,
+  presentAdminOrganization,
+} from "./lib/admin-organizations";
 import type { AuthPluginContext as AuthContext } from "./lib/auth-types.gen";
 import {
   type AuthClient,
@@ -663,6 +669,32 @@ export default createPlugin.withPlugins<PluginsClient>()({
         catch: (error) =>
           error instanceof ORPCError ? error : new ORPCError("INTERNAL_SERVER_ERROR", { message }),
       });
+
+    const listAdminOrganizations = (auth: MemberAuthClient, search?: string) =>
+      callAuth(async () => {
+        const found: Awaited<
+          ReturnType<MemberAuthClient["adminListOrganizations"]>
+        >["organizations"] = [];
+        for (let offset = 0; ; offset += ORGANIZATION_PAGE) {
+          const page = await auth.adminListOrganizations({
+            ...(search ? { search } : {}),
+            personal: false,
+            limit: ORGANIZATION_PAGE,
+            offset,
+          });
+          found.push(...page.organizations);
+          if (page.organizations.length < ORGANIZATION_PAGE || found.length >= page.total) {
+            return found;
+          }
+        }
+      }, "Could not load organizations");
+
+    const readOrganizationLinks = Effect.gen(function* () {
+      const services = yield* ApiServices;
+      const nodes = yield* services.nodes.list({ includePlatform: true });
+      const tenants = yield* services.tenants.listAllTenants;
+      return organizationLinks(nodes, tenants);
+    });
 
     const readPlatformStations = (context: {
       reqHeaders?: ConstructorParameters<typeof Headers>[0];
@@ -1811,6 +1843,101 @@ export default createPlugin.withPlugins<PluginsClient>()({
             },
           }));
           return { month: input.month, communities };
+        }),
+
+      getAdminOrganizations: builder.getAdminOrganizations
+        .use(requireAuth)
+        .use(requireAdmin)
+        .effect(function* ({ input, context }) {
+          const auth = yield* memberAuthClient(context);
+          const organizations = yield* listAdminOrganizations(auth, input.search);
+          const links = yield* readOrganizationLinks;
+          return {
+            organizations: organizations.map((organization) =>
+              presentAdminOrganization(organization, links.get(organization.id)),
+            ),
+            total: organizations.length,
+          };
+        }),
+
+      getAdminUserOrganizations: builder.getAdminUserOrganizations
+        .use(requireAuth)
+        .use(requireAdmin)
+        .effect(function* ({ input, context }) {
+          const auth = yield* memberAuthClient(context);
+          const organizations = yield* listAdminOrganizations(auth);
+          const links = yield* readOrganizationLinks;
+          const details = yield* Effect.forEach(
+            organizations,
+            (organization) =>
+              callAuth(
+                () => auth.adminGetOrganizationFull({ organizationId: organization.id }),
+                "Could not load the organization's members",
+              ).pipe(
+                Effect.catchIf(
+                  (error) => error.code === "NOT_FOUND",
+                  () => Effect.succeed(null),
+                ),
+              ),
+            { concurrency: 8 },
+          );
+          const memberships = details.flatMap((organization) =>
+            !organization
+              ? []
+              : organization.members
+                  .filter((member) => memberMatches(member, input.query))
+                  .map((member) => ({
+                    role: member.role,
+                    user: {
+                      id: member.userId,
+                      name: member.user?.name ?? null,
+                      email: member.user?.email ?? null,
+                    },
+                    organization: presentAdminOrganization(
+                      organization,
+                      links.get(organization.id),
+                      organization.members.length,
+                    ),
+                  })),
+          );
+          return { memberships };
+        }),
+
+      removeAdminOrganizationMember: builder.removeAdminOrganizationMember
+        .use(requireAuth)
+        .use(requireAdmin)
+        .effect(function* ({ input, context }) {
+          const auth = yield* memberAuthClient(context);
+          yield* callAuth(
+            () =>
+              auth.adminRemoveMember({
+                organizationId: input.organizationId,
+                userId: input.userId,
+              }),
+            "Could not remove the member",
+          );
+          return { success: true as const };
+        }),
+
+      deleteAdminOrganization: builder.deleteAdminOrganization
+        .use(requireAuth)
+        .use(requireAdmin)
+        .effect(function* ({ input, context, errors }) {
+          const auth = yield* memberAuthClient(context);
+          const organization = yield* callAuth(
+            () => auth.adminGetOrganizationFull({ organizationId: input.organizationId }),
+            "Could not load the organization",
+          );
+          const links = yield* readOrganizationLinks;
+          const refusal = organizationDeleteRefusal(organization, links.get(organization.id));
+          if (refusal) {
+            return yield* Effect.fail(errors.CONFLICT({ message: refusal }));
+          }
+          yield* callAuth(
+            () => auth.adminDeleteOrganization({ organizationId: organization.id }),
+            "Could not delete the organization",
+          );
+          return { success: true as const };
         }),
 
       reviewMonthlyReport: builder.reviewMonthlyReport

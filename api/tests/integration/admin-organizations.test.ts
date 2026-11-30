@@ -1,0 +1,360 @@
+import { ORPCError } from "@orpc/server";
+import { Effect } from "effect";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  activateTestNode,
+  authedContext,
+  daoContext,
+  getPluginClient,
+  orgContext,
+  teardown,
+} from "../setup";
+
+vi.mock("@/services/dao", () => ({
+  verifyDaoMembership: vi.fn(() =>
+    Effect.succeed({ isSputnikContract: true, isMember: true, policy: { roles: [] } }),
+  ),
+  parsePolicyGroupMembers: vi.fn(() => []),
+  isExplicitDaoMember: vi.fn(() => true),
+}));
+
+interface StubMember {
+  userId: string;
+  role: string;
+  name: string;
+  email: string;
+}
+
+interface StubOrganization {
+  id: string;
+  name: string;
+  slug: string;
+  metadata: Record<string, unknown> | null;
+  members: StubMember[];
+}
+
+const organizations = new Map<string, StubOrganization>();
+const calls: string[] = [];
+
+function addOrganization(
+  id: string,
+  members: StubMember[],
+  metadata: Record<string, unknown> | null = null,
+) {
+  organizations.set(id, { id, name: id, slug: `${id}-slug`, metadata, members });
+}
+
+function member(accountId: string, role = "member", name = accountId): StubMember {
+  return {
+    userId: `uid-${accountId}`,
+    role,
+    name,
+    email: `${accountId.replace(/\.near$/, "")}@near.email`,
+  };
+}
+
+function isPersonal(organization: StubOrganization) {
+  return organization.metadata?.isPersonal === true;
+}
+
+const authStubClient = {
+  adminListOrganizations: async ({
+    search,
+    personal,
+    limit = 100,
+    offset = 0,
+  }: {
+    search?: string;
+    personal?: boolean;
+    limit?: number;
+    offset?: number;
+  } = {}) => {
+    calls.push("adminListOrganizations");
+    const all = [...organizations.values()]
+      .filter((organization) => personal === undefined || isPersonal(organization) === personal)
+      .filter(
+        (organization) => !search || organization.name.toLowerCase().includes(search.toLowerCase()),
+      );
+    return {
+      organizations: all.slice(offset, offset + limit).map((organization) => ({
+        id: organization.id,
+        name: organization.name,
+        slug: organization.slug,
+        logo: null,
+        metadata: organization.metadata,
+        status: "active",
+        createdAt: new Date(0),
+        memberCount: organization.members.length,
+        teamCount: 0,
+      })),
+      total: all.length,
+    };
+  },
+  adminGetOrganizationFull: async ({ organizationId }: { organizationId: string }) => {
+    calls.push("adminGetOrganizationFull");
+    const organization = organizations.get(organizationId);
+    if (!organization) throw new ORPCError("NOT_FOUND");
+    return {
+      id: organization.id,
+      name: organization.name,
+      slug: organization.slug,
+      metadata: organization.metadata,
+      status: "active",
+      createdAt: new Date(0),
+      members: organization.members.map((entry) => ({
+        id: `${organizationId}:${entry.userId}`,
+        userId: entry.userId,
+        organizationId,
+        role: entry.role,
+        createdAt: new Date(0),
+        user: { id: entry.userId, name: entry.name, email: entry.email, image: null },
+      })),
+      invitations: [],
+      teams: [],
+    };
+  },
+  adminRemoveMember: async ({
+    organizationId,
+    userId,
+  }: {
+    organizationId: string;
+    userId: string;
+  }) => {
+    calls.push("adminRemoveMember");
+    const organization = organizations.get(organizationId);
+    const target = organization?.members.find((entry) => entry.userId === userId);
+    if (!organization || !target) throw new ORPCError("NOT_FOUND");
+    const owners = organization.members.filter((entry) => entry.role === "owner");
+    if (target.role === "owner" && owners.length <= 1) {
+      throw new ORPCError("BAD_REQUEST", {
+        message: "Cannot remove the only owner of an organization",
+      });
+    }
+    organization.members = organization.members.filter((entry) => entry.userId !== userId);
+    return { success: true };
+  },
+  adminDeleteOrganization: async ({ organizationId }: { organizationId: string }) => {
+    calls.push("adminDeleteOrganization");
+    if (!organizations.delete(organizationId)) throw new ORPCError("NOT_FOUND");
+    return { success: true };
+  },
+};
+
+const authStub = {
+  client: () => authStubClient,
+  router: {},
+};
+
+const adminContext = {
+  ...authedContext("platform-admin", "admin"),
+  user: { id: "platform-admin", email: "admin@example.com", name: "Admin", role: "admin" },
+};
+
+let tenantOrgNodeless = "";
+
+beforeAll(async () => {
+  await getPluginClient(undefined, { auth: authStub } as never);
+  await activateTestNode({ slug: "chicago-audit", name: "Chicago", orgId: "org-chicago" });
+  const owner = await getPluginClient(
+    daoContext("tenant-owner", "org-site-only", "audit-site-owner.near"),
+  );
+  const tenant = await owner.createTenant({ name: "Site only", accountId: "audit-site.near" });
+  tenantOrgNodeless = tenant.id;
+}, 60_000);
+afterAll(teardown);
+
+beforeEach(() => {
+  organizations.clear();
+  calls.length = 0;
+  addOrganization("org-acme", [member("stray-user.near", "owner"), member("other.near")]);
+  addOrganization("org-malaysia", [member("stray-user.near", "owner")]);
+  addOrganization("org-chicago", [
+    member("chicago-owner.near", "owner"),
+    member("stray-user.near", "member", "Stray Person"),
+  ]);
+  addOrganization("org-site-only", [member("tenant-owner", "owner")]);
+  addOrganization("org-platform", [member("platform-admin", "owner")], {
+    platformStations: "true",
+  });
+  addOrganization("org-personal", [member("stray-user.near", "owner")], { isPersonal: true });
+  addOrganization("uid-legacy.near", [member("legacy.near", "owner")]);
+  const legacy = organizations.get("uid-legacy.near");
+  if (legacy) legacy.slug = "uid-legacy.near";
+});
+
+describe("admin organization audit", () => {
+  it("is platform-admin only", async () => {
+    const anonymous = await getPluginClient();
+    const member = await getPluginClient(orgContext("someone", "org-chicago", "owner"));
+    await expect(anonymous.getAdminOrganizations({})).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    await expect(member.getAdminOrganizations({})).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      member.getAdminUserOrganizations({ query: "stray-user.near" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      member.removeAdminOrganizationMember({
+        organizationId: "org-acme",
+        userId: "uid-other.near",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      member.deleteAdminOrganization({ organizationId: "org-acme" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(calls).toEqual([]);
+    expect(organizations.has("org-acme")).toBe(true);
+  });
+
+  it("lists organizations with member counts and the community or site that uses each", async () => {
+    const admin = await getPluginClient(adminContext);
+    const { organizations: listed, total } = await admin.getAdminOrganizations({});
+
+    expect(total).toBe(6);
+    expect(listed.map((organization) => organization.id)).not.toContain("org-personal");
+    const byId = new Map(listed.map((organization) => [organization.id, organization]));
+    expect(byId.get("org-acme")).toMatchObject({
+      name: "org-acme",
+      slug: "org-acme-slug",
+      memberCount: 2,
+      platform: false,
+      community: null,
+      site: null,
+    });
+    expect(byId.get("org-chicago")).toMatchObject({
+      memberCount: 2,
+      community: { slug: "chicago-audit", name: "Chicago" },
+    });
+    expect(byId.get("org-site-only")).toMatchObject({
+      community: null,
+      site: { id: tenantOrgNodeless, accountId: "audit-site.near" },
+    });
+    expect(byId.get("org-platform")).toMatchObject({ platform: true });
+  });
+
+  it("passes the search through to the auth plugin", async () => {
+    const admin = await getPluginClient(adminContext);
+    const { organizations: listed } = await admin.getAdminOrganizations({ search: "acme" });
+    expect(listed.map((organization) => organization.id)).toEqual(["org-acme"]);
+  });
+
+  it("finds every non-personal organization a user belongs to by NEAR account, name, email or id", async () => {
+    const admin = await getPluginClient(adminContext);
+    const { memberships } = await admin.getAdminUserOrganizations({ query: "Stray-User.near" });
+
+    expect(memberships.map((entry) => entry.organization.id).sort()).toEqual([
+      "org-acme",
+      "org-chicago",
+      "org-malaysia",
+    ]);
+    expect(memberships.find((entry) => entry.organization.id === "org-chicago")).toMatchObject({
+      role: "member",
+      user: { id: "uid-stray-user.near", name: "Stray Person", email: "stray-user@near.email" },
+      organization: { community: { slug: "chicago-audit" } },
+    });
+    expect(
+      (await admin.getAdminUserOrganizations({ query: "uid-stray-user.near" })).memberships,
+    ).toHaveLength(3);
+    expect(
+      (await admin.getAdminUserOrganizations({ query: "stray person" })).memberships,
+    ).toHaveLength(1);
+    expect(
+      (await admin.getAdminUserOrganizations({ query: "nobody-here.near" })).memberships,
+    ).toEqual([]);
+  });
+
+  it("skips an organization deleted while the lookup runs", async () => {
+    const admin = await getPluginClient(adminContext);
+    const original = authStub.client().adminGetOrganizationFull;
+    const spy = vi.spyOn(authStub, "client").mockImplementation(() => ({
+      ...authStubClient,
+      adminGetOrganizationFull: async (input: { organizationId: string }) => {
+        if (input.organizationId === "org-acme") throw new ORPCError("NOT_FOUND");
+        return original(input);
+      },
+    }));
+    try {
+      const { memberships } = await admin.getAdminUserOrganizations({ query: "stray-user.near" });
+      expect(memberships.map((entry) => entry.organization.id).sort()).toEqual([
+        "org-chicago",
+        "org-malaysia",
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("removes a member from an organization", async () => {
+    const admin = await getPluginClient(adminContext);
+    await admin.removeAdminOrganizationMember({
+      organizationId: "org-chicago",
+      userId: "uid-stray-user.near",
+    });
+    expect(organizations.get("org-chicago")?.members.map((entry) => entry.userId)).toEqual([
+      "uid-chicago-owner.near",
+    ]);
+  });
+
+  it("passes the auth plugin's refusal through when removing the only owner", async () => {
+    const admin = await getPluginClient(adminContext);
+    await expect(
+      admin.removeAdminOrganizationMember({
+        organizationId: "org-malaysia",
+        userId: "uid-stray-user.near",
+      }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Cannot remove the only owner of an organization",
+    });
+  });
+
+  it("deletes an organization nothing uses", async () => {
+    const admin = await getPluginClient(adminContext);
+    expect(await admin.deleteAdminOrganization({ organizationId: "org-acme" })).toEqual({
+      success: true,
+    });
+    expect(organizations.has("org-acme")).toBe(false);
+  });
+
+  it("refuses to delete an organization that still backs a community, a site or the platform", async () => {
+    const admin = await getPluginClient(adminContext);
+    await expect(
+      admin.deleteAdminOrganization({ organizationId: "org-chicago" }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringContaining("Delete the community first"),
+    });
+    await expect(
+      admin.deleteAdminOrganization({ organizationId: "org-site-only" }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringContaining("site"),
+    });
+    await expect(
+      admin.deleteAdminOrganization({ organizationId: "org-platform" }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(
+      admin.deleteAdminOrganization({ organizationId: "org-personal" }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(
+      admin.deleteAdminOrganization({ organizationId: "uid-legacy.near" }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(calls).not.toContain("adminDeleteOrganization");
+    expect([...organizations.keys()]).toEqual(
+      expect.arrayContaining([
+        "org-chicago",
+        "org-site-only",
+        "org-platform",
+        "org-personal",
+        "uid-legacy.near",
+      ]),
+    );
+  });
+
+  it("returns not found for an unknown organization", async () => {
+    const admin = await getPluginClient(adminContext);
+    await expect(
+      admin.deleteAdminOrganization({ organizationId: "org-missing" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
