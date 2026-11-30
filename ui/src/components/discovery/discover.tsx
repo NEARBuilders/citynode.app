@@ -138,7 +138,6 @@ export function Discover() {
   );
   const attentionCount = data.nodes.filter(needsAttention).length;
   const featuredCount = data.nodes.filter((node) => node.featured).length;
-  const reportsOpen = data.reports.filter((report) => !report.resolved).length;
 
   return (
     <div className="flex flex-col gap-10">
@@ -157,7 +156,7 @@ export function Discover() {
         <Stat label={translate("common.communities")} value={data.nodes.length} />
         <Stat label={translate("directory.attentionShort")} value={attentionCount} />
         <Stat label={translate("directory.featured")} value={featuredCount} />
-        {data.isAdmin && <Stat label={translate("reports.open")} value={reportsOpen} />}
+        {data.isAdmin && <Stat label={translate("reports.open")} value={data.openReports} />}
       </dl>
       <Tabs defaultValue="communities">
         <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
@@ -168,7 +167,7 @@ export function Discover() {
             {data.isAdmin && (
               <TabsTrigger value="reports" data-testid="studio-tab-reports">
                 {translate("directory.reports")}
-                {reportsOpen > 0 && <Badge variant="warning">{reportsOpen}</Badge>}
+                {data.openReports > 0 && <Badge variant="warning">{data.openReports}</Badge>}
               </TabsTrigger>
             )}
             <TabsTrigger value="engagement" data-testid="studio-tab-engagement">

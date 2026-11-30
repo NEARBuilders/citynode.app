@@ -213,11 +213,10 @@ it("connects a community calendar once and keeps its events current through webh
     token: crypto.randomUUID(),
     reason: "This event should be hidden",
   });
-  const report = (await admin.getDiscoveryStudio()).reports.find(
-    (report) => report.targetId === returned.id,
-  )!;
+  const [report] = (await admin.listDiscoveryReports({ resolved: false, targetId: returned.id }))
+    .reports;
   await admin.moderateDiscoveryReport({
-    reportId: report.id,
+    reportId: report!.id,
     action: "unpublish",
     note: "Hidden by admin",
   });

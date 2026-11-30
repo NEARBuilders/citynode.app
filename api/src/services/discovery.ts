@@ -1762,9 +1762,12 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
     studio: Effect.fn("DiscoveryService.studio")(function* (context: AuthContext) {
       yield* requireCurator(context);
       const isAdmin = context.user?.role === "admin";
-      const reports = isAdmin
+      const [open] = isAdmin
         ? yield* query(() =>
-            db.select().from(discoveryReports).orderBy(desc(discoveryReports.createdAt)).limit(200),
+            db
+              .select({ count: sql<number>`count(*)::int` })
+              .from(discoveryReports)
+              .where(eq(discoveryReports.resolved, false)),
           )
         : [];
       const curators = isAdmin ? yield* query(() => db.select().from(discoveryCurators)) : [];
@@ -1772,7 +1775,7 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
         isAdmin,
         nodes: yield* list({}),
         curators: curators.map((r) => r.userId),
-        reports: reports.map(presentReport),
+        openReports: open?.count ?? 0,
       };
     }),
     reportQueue: Effect.fn("DiscoveryService.reportQueue")(function* (

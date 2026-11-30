@@ -374,7 +374,7 @@ export const discoveryContract = {
       z.object({
         isAdmin: z.boolean(),
         nodes: z.array(discoveryNodeSchema),
-        reports: z.array(reportSchema),
+        openReports: z.number().int().nonnegative(),
         curators: z.array(z.string()),
       }),
     )

@@ -118,15 +118,19 @@ describe("discovery report limits", () => {
     const [target] = await publishedCommunities(1);
     await send(await visitor("198.51.100.7", authedContext("private-sender")), target!);
     const admin = await getPluginClient(authedContext("limits-admin", "admin"));
-    const report = (await admin.getDiscoveryStudio()).reports.find((r) => r.targetId === target)!;
-    expect(Object.keys(report).sort()).toEqual([
-      "createdAt",
-      "id",
-      "kind",
-      "note",
-      "reason",
-      "resolved",
-      "targetId",
-    ]);
+    const queued = (await admin.listDiscoveryReportQueue({ limit: 100 })).groups.find(
+      (group) => group.targetId === target,
+    )!;
+    const listed = await admin.listDiscoveryReports({ resolved: false, targetId: target });
+    for (const report of [queued.reports[0]!, listed.reports[0]!])
+      expect(Object.keys(report).sort()).toEqual([
+        "createdAt",
+        "id",
+        "kind",
+        "note",
+        "reason",
+        "resolved",
+        "targetId",
+      ]);
   });
 });

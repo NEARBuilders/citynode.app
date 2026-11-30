@@ -471,12 +471,13 @@ it("limits curation grants, expires features and privately moderates visitor rep
     reason: "Incorrect official link",
     token: crypto.randomUUID(),
   });
-  expect((await growth.getDiscoveryStudio()).reports).toEqual([]);
-  const studio = await admin.getDiscoveryStudio();
-  const report = studio.reports.find((r) => r.targetId === node.id)!;
-  expect(report.reason).toBe("Incorrect official link");
+  expect((await growth.getDiscoveryStudio()).openReports).toBe(0);
+  await expect(growth.listDiscoveryReportQueue({})).rejects.toMatchObject({ code: "FORBIDDEN" });
+  const [report] = (await admin.listDiscoveryReports({ resolved: false, targetId: node.id }))
+    .reports;
+  expect(report!.reason).toBe("Incorrect official link");
   await admin.moderateDiscoveryReport({
-    reportId: report.id,
+    reportId: report!.id,
     action: "unpublish",
     note: "Verified",
   });

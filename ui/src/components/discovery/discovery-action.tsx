@@ -49,6 +49,7 @@ export function DiscoveryAction({
         </p>
       )}
       <Button
+        type="submit"
         data-testid={testId}
         variant={variant}
         className="self-start"

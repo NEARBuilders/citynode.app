@@ -46,6 +46,10 @@ export function isConflictError(error: unknown) {
   return status === 409 || code === "CONFLICT";
 }
 
+function isRateLimitError(error: unknown) {
+  return errorStatusAndCode(error).code === "TOO_MANY_REQUESTS";
+}
+
 const WALLET_CANCELLED_PATTERN =
   /user (?:rejected|cancelled|canceled|closed)|request (?:rejected|cancelled|canceled)|cancelled by user|popup closed|wallet closed/i;
 
@@ -137,6 +141,7 @@ export function appErrorMessage(
   const authMessage = authCodeMessage(error);
   if (authMessage) return t(authMessage);
   if (isConflictError(error)) return t("error.conflict");
+  if (isRateLimitError(error)) return t("error.tooManyRequests");
   if (isNearUnavailableError(error)) return t("error.nearUnavailable");
   const stakingPoolMessage = stakingPoolErrorMessage(error);
   if (stakingPoolMessage) return t(stakingPoolMessage);
