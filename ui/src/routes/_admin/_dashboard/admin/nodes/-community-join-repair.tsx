@@ -56,7 +56,7 @@ export function CommunityJoinRepair({ nodeId }: { nodeId: string }) {
       <ItemContent>
         <ItemTitle>{translate("admin.joinCode.attention")}</ItemTitle>
         {reason && (
-          <ItemDescription className="text-destructive" role="alert">
+          <ItemDescription className="line-clamp-none text-destructive" role="alert">
             {translate("admin.joinCode.repairFailed", { reason })}
           </ItemDescription>
         )}
