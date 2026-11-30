@@ -880,6 +880,47 @@ describe("places activation + join flow", () => {
     ).resolves.toEqual({ joinable: false, member: false });
   });
 
+  it("refuses to add members to a suspended community and joins once it is active again", async () => {
+    await ensurePlace("mali", "Mali");
+    const activator = await getPluginClient(authedContext("mali-activator"), {
+      auth: authStubFor(authedContext("mali-activator")),
+    } as never);
+    const mali = await activator.activateCommunity({ place: "mali" });
+    await showOnMap("mali");
+    const setStatus = (status: "active" | "suspended") =>
+      testingDb()
+        .update(tenantsTable)
+        .set({ status })
+        .where(eq(tenantsTable.orgId, mali.organizationId));
+
+    const joinerContext = { ...authedContext("mali-joiner"), session: { id: "session-mali" } };
+    const joiner = await getPluginClient(joinerContext, {
+      auth: authStubFor(joinerContext),
+    } as never);
+
+    await setStatus("suspended");
+    try {
+      await expect(joiner.getCommunityJoinState({ nodeId: mali.nodeId })).resolves.toEqual({
+        joinable: false,
+        member: false,
+      });
+      await expect(joiner.joinCommunity({ placeId: mali.placeId })).rejects.toMatchObject({
+        code: "CONFLICT",
+        message: "This community isn't taking new members right now",
+      });
+      expect(membersByOrg.get(mali.organizationId)?.size ?? 0).toBe(0);
+      expect(redemptionCalls.some((call) => call.code === mali.joinCode)).toBe(false);
+    } finally {
+      await setStatus("active");
+    }
+
+    await expect(joiner.joinCommunity({ placeId: mali.placeId })).resolves.toMatchObject({
+      organizationId: mali.organizationId,
+      alreadyMember: false,
+    });
+    expect(membersByOrg.get(mali.organizationId)?.size).toBe(1);
+  });
+
   it("reports a community without a join code as not joinable until one can be made", async () => {
     try {
       await ensurePlace("senegal", "Senegal");
