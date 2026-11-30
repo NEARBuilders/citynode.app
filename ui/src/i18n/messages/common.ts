@@ -424,6 +424,12 @@ export const commonMessages = createMessageCatalogs(["en", "es", "fr", "zh"], {
     "Impossible de connecter ce calendrier. Réessayez.",
     "无法连接该日历，请重试。",
   ],
+  "calendar.takenError": [
+    "This calendar is already connected to another community. Choose your community's own calendar, or ask a platform admin.",
+    "Este calendario ya está conectado a otra comunidad. Elige el calendario de tu comunidad o pide ayuda a un administrador de la plataforma.",
+    "Ce calendrier est déjà connecté à une autre communauté. Choisissez le calendrier de votre communauté ou demandez à un administrateur de la plateforme.",
+    "该日历已连接到另一个社区。请选择你所在社区自己的日历，或联系平台管理员。",
+  ],
   "calendar.connecting": [
     "Connecting and loading events…",
     "Conectando y cargando eventos…",

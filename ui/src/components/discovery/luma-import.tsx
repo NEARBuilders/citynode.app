@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClientValue } from "@/hooks";
+import { isConflictError } from "@/i18n/error-message";
 import { useAppLocale, useAppTranslation } from "@/i18n/runtime";
 
 export function LumaImport({
@@ -141,7 +142,9 @@ export function LumaImport({
       )}
       {refresh.isError && (
         <p role="alert" className="text-sm text-destructive">
-          {translate("calendar.connectError")}
+          {translate(
+            isConflictError(refresh.error) ? "calendar.takenError" : "calendar.connectError",
+          )}
         </p>
       )}
       {disconnect.isError && (

@@ -124,6 +124,29 @@ describe("LumaImport", () => {
     expect(screen.queryByTestId("luma-import.result")).toBeNull();
   });
 
+  it("says when the calendar already belongs to another community", async () => {
+    api.listDiscoveryLumaCalendars.mockResolvedValue({
+      calendars: [{ id: "cal-1", name: "City Events" }],
+      connection: null,
+      unavailableCount: 0,
+    });
+    api.importDiscoveryLuma.mockRejectedValue(
+      Object.assign(new Error("taken"), { code: "CONFLICT", status: 409 }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <LumaImport nodeId="node-1" />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByTestId("discovery-luma-calendar"));
+    const option = await screen.findByRole("option", { name: "City Events" });
+    fireEvent.pointerDown(option);
+    fireEvent.click(option);
+    expect(await screen.findByText(/already connected to another community/)).toBeTruthy();
+    expect(screen.queryByText("Couldn't connect that calendar. Try again.")).toBeNull();
+  });
+
   it("names no new events once when updates and skips stack", async () => {
     expect(await connectCalendar({ updated: 2, skipped: 1 })).toEqual([
       "No new events. Updated 2 events already imported.",
