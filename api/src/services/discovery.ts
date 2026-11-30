@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { ORPCError } from "@orpc/server";
 import {
   type AnyColumn,
@@ -289,6 +289,7 @@ export interface DiscoveryConfig {
   lumaKeys?: string;
   lumaMainCalendarId?: string;
   lumaWebhookSecrets?: string;
+  reportSenderSecret?: string;
 }
 
 export interface ReportSender {
@@ -318,7 +319,6 @@ function pageOf<T>(rows: T[], { cursor, limit }: ReportPage) {
 const REPORT_WINDOW_MS = 60 * 60_000;
 const REPORTS_PER_SENDER = 20;
 const REPORTS_PER_SENDER_PER_TARGET = 3;
-const hashSender = (sender: string) => createHash("sha256").update(sender).digest("hex");
 
 const PLACE_TREE_TTL_MS = 5 * 60_000;
 const PLACE_MATCHER_TTL_MS = 10 * 60_000;
@@ -330,6 +330,9 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
     .split(",")
     .map((secret) => secret.trim())
     .filter(Boolean);
+  const reportSenderKey = config.reportSenderSecret || randomBytes(32);
+  const hashSender = (sender: string) =>
+    createHmac("sha256", reportSenderKey).update(`discovery-report-sender:${sender}`).digest("hex");
 
   const query = <T>(run: () => Promise<T>): DiscoveryEffect<T> =>
     Effect.tryPromise({ try: run, catch: toOrpcError });

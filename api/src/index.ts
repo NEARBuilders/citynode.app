@@ -542,6 +542,7 @@ export default createPlugin.withPlugins<PluginsClient>()({
             lumaKeys: config.secrets.LUMA_CALENDAR_API_KEYS,
             lumaMainCalendarId: config.variables.lumaMainCalendarId,
             lumaWebhookSecrets: config.secrets.LUMA_WEBHOOK_SECRETS,
+            reportSenderSecret: config.secrets.BETTER_AUTH_SECRET,
           }),
           StorageLive,
           MemberDirectoryLive,
