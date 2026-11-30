@@ -236,6 +236,20 @@ export const reportSchema = z.object({
   resolved: z.boolean(),
   createdAt: z.string(),
 });
+export const reportPageInput = z.object({
+  cursor: z
+    .string()
+    .regex(/^\d{1,9}$/)
+    .optional(),
+  limit: z.number().int().min(1).max(100).default(20),
+});
+export type ReportPage = z.infer<typeof reportPageInput>;
+export const reportGroupSchema = z.object({
+  targetId: reportSchema.shape.targetId,
+  kind: reportSchema.shape.kind,
+  count: z.number().int().positive(),
+  reports: z.array(reportSchema),
+});
 export const featureInput = z.object({
   nodeId: z.uuid(),
   label: z.string().trim().min(1).max(80),
@@ -377,6 +391,14 @@ export const discoveryContract = {
     .input(reportInput)
     .output(z.object({ success: z.boolean() }))
     .errors({ NOT_FOUND, BAD_REQUEST, TOO_MANY_REQUESTS: {} }),
+  listDiscoveryReportQueue: oc
+    .input(reportPageInput)
+    .output(z.object({ groups: z.array(reportGroupSchema), nextCursor: z.string().nullable() }))
+    .errors({ UNAUTHORIZED, FORBIDDEN }),
+  listDiscoveryReports: oc
+    .input(reportPageInput.extend({ resolved: z.boolean(), targetId: z.uuid().optional() }))
+    .output(z.object({ reports: z.array(reportSchema), nextCursor: z.string().nullable() }))
+    .errors({ UNAUTHORIZED, FORBIDDEN }),
   moderateDiscoveryReport: oc
     .input(
       z.object({

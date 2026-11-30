@@ -3,13 +3,16 @@ import { ORPCError } from "@orpc/server";
 import {
   type AnyColumn,
   and,
+  asc,
   desc,
   eq,
+  getTableColumns,
   gte,
   inArray,
   isNotNull,
   isNull,
   lt,
+  lte,
   ne,
   notExists,
   or,
@@ -43,6 +46,7 @@ import type {
   MonthlyReportStats,
   NodeActivity,
   PublicActivity,
+  ReportPage,
   StoredDiscoveryProfile,
 } from "../discovery-contract";
 import { EVENT_REPORT_FORM_VERSION } from "../discovery-contract";
@@ -290,6 +294,25 @@ export interface DiscoveryConfig {
 export interface ReportSender {
   network: string | null;
   userId: string | null;
+}
+
+const REPORT_PREVIEW_SIZE = 5;
+
+const presentReport = ({
+  token: _token,
+  senderNetwork: _network,
+  senderUser: _user,
+  ...report
+}: typeof discoveryReports.$inferSelect) => ({
+  ...report,
+  createdAt: report.createdAt.toISOString(),
+});
+
+function pageOf<T>(rows: T[], { cursor, limit }: ReportPage) {
+  return {
+    rows: rows.slice(0, limit),
+    nextCursor: rows.length > limit ? String(Number(cursor ?? 0) + limit) : null,
+  };
 }
 
 const REPORT_WINDOW_MS = 60 * 60_000;
@@ -1749,13 +1772,92 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
         isAdmin,
         nodes: yield* list({}),
         curators: curators.map((r) => r.userId),
-        reports: reports.map(
-          ({ token: _token, senderNetwork: _network, senderUser: _user, ...r }) => ({
-            ...r,
-            createdAt: r.createdAt.toISOString(),
-          }),
-        ),
+        reports: reports.map(presentReport),
       };
+    }),
+    reportQueue: Effect.fn("DiscoveryService.reportQueue")(function* (
+      input: ReportPage,
+      context: AuthContext,
+    ) {
+      yield* requireAdmin(context);
+      const open = eq(discoveryReports.resolved, false);
+      const { rows: groups, nextCursor } = pageOf(
+        yield* query(() =>
+          db
+            .select({
+              targetId: discoveryReports.targetId,
+              kind: discoveryReports.kind,
+              count: sql<number>`count(*)::int`,
+            })
+            .from(discoveryReports)
+            .where(open)
+            .groupBy(discoveryReports.targetId, discoveryReports.kind)
+            .orderBy(
+              sql`min(${discoveryReports.createdAt})`,
+              discoveryReports.targetId,
+              discoveryReports.kind,
+            )
+            .limit(input.limit + 1)
+            .offset(Number(input.cursor ?? 0)),
+        ),
+        input,
+      );
+      if (groups.length === 0) return { groups: [], nextCursor };
+      const ranked = db
+        .select({
+          ...getTableColumns(discoveryReports),
+          rank: sql<number>`row_number() over (partition by ${discoveryReports.targetId}, ${discoveryReports.kind} order by ${discoveryReports.createdAt}, ${discoveryReports.id})`.as(
+            "rank",
+          ),
+        })
+        .from(discoveryReports)
+        .where(
+          and(
+            open,
+            inArray(
+              discoveryReports.targetId,
+              groups.map(({ targetId }) => targetId),
+            ),
+          ),
+        )
+        .as("ranked");
+      const previews = yield* query(() =>
+        db.select().from(ranked).where(lte(ranked.rank, REPORT_PREVIEW_SIZE)).orderBy(ranked.rank),
+      );
+      return {
+        groups: groups.map((group) => ({
+          ...group,
+          reports: previews
+            .filter((row) => row.targetId === group.targetId && row.kind === group.kind)
+            .map(({ rank: _rank, ...row }) => presentReport(row)),
+        })),
+        nextCursor,
+      };
+    }),
+    reports: Effect.fn("DiscoveryService.reports")(function* (
+      input: ReportPage & { resolved: boolean; targetId?: string },
+      context: AuthContext,
+    ) {
+      yield* requireAdmin(context);
+      const direction = input.resolved ? desc : asc;
+      const { rows, nextCursor } = pageOf(
+        yield* query(() =>
+          db
+            .select()
+            .from(discoveryReports)
+            .where(
+              and(
+                eq(discoveryReports.resolved, input.resolved),
+                input.targetId ? eq(discoveryReports.targetId, input.targetId) : undefined,
+              ),
+            )
+            .orderBy(direction(discoveryReports.createdAt), direction(discoveryReports.id))
+            .limit(input.limit + 1)
+            .offset(Number(input.cursor ?? 0)),
+        ),
+        input,
+      );
+      return { reports: rows.map(presentReport), nextCursor };
     }),
     setCurator: Effect.fn("DiscoveryService.setCurator")(function* (
       input: { userId: string; enabled: boolean },

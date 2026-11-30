@@ -1015,6 +1015,17 @@ export default createPlugin.withPlugins<PluginsClient>()({
         const services = yield* ApiServices;
         return yield* services.discovery.feature(input, context);
       }),
+      listDiscoveryReportQueue: builder.listDiscoveryReportQueue.effect(function* ({
+        input,
+        context,
+      }) {
+        const services = yield* ApiServices;
+        return yield* services.discovery.reportQueue(input, context);
+      }),
+      listDiscoveryReports: builder.listDiscoveryReports.effect(function* ({ input, context }) {
+        const services = yield* ApiServices;
+        return yield* services.discovery.reports(input, context);
+      }),
       reportDiscoveryContent: builder.reportDiscoveryContent.effect(function* ({ input, context }) {
         const services = yield* ApiServices;
         return yield* services.discovery.report(input, {
