@@ -195,4 +195,7 @@ it("runs a station and counts its check-ins for a main-calendar event attributed
     expect.objectContaining({ organizationId: ORG, eventId: triaged.id }),
   ]);
   expect(record.unclassified).toEqual([]);
+
+  const drops = await admin.getShardDogDrops({ organizationId: ORG });
+  expect(drops.events.map((event) => event.eventId)).not.toContain(triaged.id);
 });

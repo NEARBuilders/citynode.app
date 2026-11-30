@@ -1539,9 +1539,9 @@ export default createPlugin.withPlugins<PluginsClient>()({
         const services = yield* ApiServices;
         const auth = yield* memberAuthClient(context);
         const { organizationId } = input;
-        const community = (yield* services.discovery.organizationEvents([organizationId])).get(
-          organizationId,
-        );
+        const community = (yield* services.discovery.organizationEvents([organizationId], {
+          withMainCalendarEvents: true,
+        })).get(organizationId);
         const rereadCodes = yield* services.sharddog
           .codesAwaitingAccount(organizationId)
           .pipe(
@@ -1670,7 +1670,9 @@ export default createPlugin.withPlugins<PluginsClient>()({
                 ...(yield* services.attendance.recordedOrganizations(context.userId)),
               ]),
             ];
-        const eventsByOrganization = yield* services.discovery.organizationEvents(organizationIds);
+        const eventsByOrganization = yield* services.discovery.organizationEvents(organizationIds, {
+          withMainCalendarEvents: true,
+        });
         const communities = organizationIds.map((organizationId) => {
           const community = eventsByOrganization.get(organizationId);
           return {

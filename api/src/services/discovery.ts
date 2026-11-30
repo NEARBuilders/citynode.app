@@ -1951,7 +1951,8 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
       {
         liveTenantsOnly = false,
         publicOnly = false,
-      }: { liveTenantsOnly?: boolean; publicOnly?: boolean } = {},
+        withMainCalendarEvents = false,
+      }: { liveTenantsOnly?: boolean; publicOnly?: boolean; withMainCalendarEvents?: boolean } = {},
     ) {
       const byOrganization = new Map<
         string,
@@ -2011,7 +2012,7 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
           publishedAt: row.event.publishedAt,
         });
       }
-      for (const [nodeId, { organizationId, owned }] of ownedByNode) {
+      for (const [nodeId, { organizationId, owned }] of withMainCalendarEvents ? ownedByNode : []) {
         const entry = byOrganization.get(organizationId)!;
         const listed = new Set(entry.events.map((event) => event.id));
         for (const event of yield* reportedPlaceEvents(nodeId, owned)) {
