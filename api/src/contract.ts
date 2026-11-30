@@ -816,7 +816,7 @@ export const contract = oc.router({
     })
     .input(z.object({ tenantId: z.string(), bindingId: z.string() }))
     .output(TenantBindingRecordSchema)
-    .errors({ UNAUTHORIZED, FORBIDDEN, NOT_FOUND, BAD_REQUEST }),
+    .errors({ UNAUTHORIZED, FORBIDDEN, NOT_FOUND, BAD_REQUEST, CONFLICT }),
 
   deleteBinding: oc
     .route({

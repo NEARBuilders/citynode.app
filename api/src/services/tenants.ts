@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { resolveTxt } from "node:dns/promises";
 import { ORPCError } from "@orpc/server";
-import { and, eq, inArray, not, notLike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, not, notLike, or, sql } from "drizzle-orm";
 import { Context, DateTime, Effect, Layer } from "effect";
 import type { Database } from "../db";
 import { DatabaseTag } from "../db/layer";
@@ -194,6 +194,35 @@ const isHostnameViolation = (error: unknown) =>
   isUniqueViolation(error, RESERVED_HOSTNAME_INDEX) ||
   isUniqueViolation(error, TENANT_HOSTNAME_INDEX);
 
+async function dropCompetingBindings(tx: Tx, winner: { id: string; hostname: string }) {
+  const dropped = await tx
+    .delete(domainBindingsTable)
+    .where(
+      and(eq(domainBindingsTable.hostname, winner.hostname), ne(domainBindingsTable.id, winner.id)),
+    )
+    .returning({
+      tenantId: domainBindingsTable.tenantId,
+      isPrimary: domainBindingsTable.isPrimary,
+    });
+  for (const { tenantId } of dropped.filter(({ isPrimary }) => isPrimary)) {
+    const [next] = await tx
+      .select({ id: domainBindingsTable.id })
+      .from(domainBindingsTable)
+      .where(eq(domainBindingsTable.tenantId, tenantId))
+      .orderBy(
+        desc(domainBindingsTable.isVerified),
+        asc(domainBindingsTable.createdAt),
+        asc(domainBindingsTable.id),
+      )
+      .limit(1);
+    if (next)
+      await tx
+        .update(domainBindingsTable)
+        .set({ isPrimary: true, updatedAt: new Date() })
+        .where(eq(domainBindingsTable.id, next.id));
+  }
+}
+
 export interface TenantsConfig {
   gatewayDomains: string[];
 }
@@ -244,12 +273,14 @@ export const TenantsLive = Layer.effect(
         isGatewayZoneHostname(hostname) ? undefined : reservesHostname,
       );
 
-    const claimHostname = async (tx: Tx, hostname: string) => {
+    const claimHostname = async (tx: Tx, hostname: string, claimantId?: string) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${hostname}, 0))`);
       const [holder] = await tx
         .select({ id: domainBindingsTable.id })
         .from(domainBindingsTable)
-        .where(holderOf(hostname))
+        .where(
+          and(holderOf(hostname), claimantId ? ne(domainBindingsTable.id, claimantId) : undefined),
+        )
         .limit(1);
       if (holder) throw hostnameInUse(hostname);
     };
@@ -455,22 +486,31 @@ export const TenantsLive = Layer.effect(
               );
             }
           }
-          const [row] = yield* query(() =>
-            db
-              .update(domainBindingsTable)
-              .set({
-                isVerified: true,
-                verifiedAt: new Date(),
-                updatedAt: new Date(),
-              })
-              .where(
-                and(
-                  eq(domainBindingsTable.id, bindingId),
-                  eq(domainBindingsTable.tenantId, tenantId),
-                ),
-              )
-              .returning(),
-          );
+          const verify = () =>
+            db.transaction(async (tx) => {
+              await claimHostname(tx, binding.hostname, binding.id);
+              const rows = await tx
+                .update(domainBindingsTable)
+                .set({
+                  isVerified: true,
+                  verifiedAt: new Date(),
+                  updatedAt: new Date(),
+                })
+                .where(
+                  and(
+                    eq(domainBindingsTable.id, bindingId),
+                    eq(domainBindingsTable.tenantId, tenantId),
+                  ),
+                )
+                .returning();
+              if (rows[0]) await dropCompetingBindings(tx, rows[0]);
+              return rows;
+            });
+          const [row] = yield* Effect.tryPromise({
+            try: verify,
+            catch: (error) =>
+              isHostnameViolation(error) ? hostnameInUse(binding.hostname) : toOrpcError(error),
+          });
 
           if (!row) {
             return yield* Effect.fail(
