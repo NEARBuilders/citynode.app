@@ -518,34 +518,15 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
     externalStats: MonthlyExternalStats,
   ) {
     if (!target.organizationId) return yield* Effect.fail(new ORPCError("FORBIDDEN"));
-    const data = discoveryActivities.data;
-    const startsAt = sql`(${data}->>'startsAt')::timestamptz`;
-    const endsAt = sql`coalesce((${data}->>'endsAt')::timestamptz, ${startsAt})`;
-    const nowIso = new Date(now).toISOString();
     const [held, external] = yield* Effect.all([
-      query(() =>
-        db
-          .select({ count: sql<number>`count(*)::int` })
-          .from(discoveryActivities)
-          .innerJoin(nodes, eq(nodes.id, discoveryActivities.ownerNodeId))
-          .where(
-            and(
-              eq(nodes.tenantId, target.tenantId),
-              shownActivity(nowIso),
-              sql`${data}->>'kind' = 'event'`,
-              sql`${startsAt} >= ${window.from.toISOString()}::timestamptz`,
-              sql`${startsAt} < ${window.to.toISOString()}::timestamptz`,
-              sql`${endsAt} <= ${nowIso}::timestamptz`,
-            ),
-          ),
-      ),
+      endedMonthEvents([target.tenantId], window, now),
       externalStats({
         organizationId: target.organizationId,
         month: target.month,
         window,
       }),
     ]);
-    return { eventsHeld: held[0]?.count ?? 0, ...external };
+    return { eventsHeld: held.get(target.tenantId)?.ended ?? 0, ...external };
   });
 
   const authorize = Effect.fn("DiscoveryService.authorize")(function* (
@@ -682,6 +663,117 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
       isNotNull(eventReports.nodeId),
       notExists(reportsKeptFromRemovedCommunities(discoveryActivities.canonicalUrl)),
     );
+
+  const endedMonthEvents = Effect.fn("DiscoveryService.endedMonthEvents")(function* (
+    tenantIds: readonly string[],
+    window: ReportMonthWindow,
+    now: number,
+  ) {
+    const counts = new Map<string, { ended: number; reported: number; toReview: number }>();
+    if (tenantIds.length === 0) return counts;
+    const nowIso = new Date(now).toISOString();
+    const data = discoveryActivities.data;
+    const startsAt = sql`(${data}->>'startsAt')::timestamptz`;
+    const endsAt = sql`coalesce((${data}->>'endsAt')::timestamptz, ${startsAt})`;
+    const endedInMonth = and(
+      shownActivity(nowIso),
+      sql`${data}->>'kind' = 'event'`,
+      sql`${startsAt} >= ${window.from.toISOString()}::timestamptz`,
+      sql`${startsAt} < ${window.to.toISOString()}::timestamptz`,
+      sql`${endsAt} <= ${nowIso}::timestamptz`,
+    );
+    const columns = {
+      data,
+      canonicalUrl: discoveryActivities.canonicalUrl,
+      reportNodeId: eventReports.nodeId,
+      reportId: eventReports.activityId,
+      reviewedAt: eventReports.reviewedAt,
+    };
+    const [owned, placed] = yield* Effect.all([
+      query(() =>
+        db
+          .select({ ...columns, tenantId: nodes.tenantId })
+          .from(discoveryActivities)
+          .innerJoin(nodes, eq(nodes.id, discoveryActivities.ownerNodeId))
+          .leftJoin(eventReports, eq(eventReports.activityId, discoveryActivities.id))
+          .where(and(inArray(nodes.tenantId, [...tenantIds]), endedInMonth)),
+      ),
+      query(() =>
+        db
+          .select(columns)
+          .from(discoveryActivities)
+          .leftJoin(eventReports, eq(eventReports.activityId, discoveryActivities.id))
+          .where(
+            and(
+              isNull(discoveryActivities.ownerNodeId),
+              isNotNull(discoveryActivities.placeId),
+              openToLiveCommunities(),
+              endedInMonth,
+            ),
+          ),
+      ),
+    ]);
+    const placedUrls = [...new Set(placed.map((row) => row.canonicalUrl))];
+    const ownedElsewhere = placedUrls.length
+      ? yield* query(() =>
+          db
+            .selectDistinct({ canonicalUrl: discoveryActivities.canonicalUrl })
+            .from(discoveryActivities)
+            .innerJoin(nodes, eq(nodes.id, discoveryActivities.ownerNodeId))
+            .innerJoin(tenants, eq(tenants.id, nodes.tenantId))
+            .where(
+              and(
+                inArray(discoveryActivities.canonicalUrl, placedUrls),
+                shownActivity(nowIso),
+                sql`${data}->>'kind' = 'event'`,
+                eq(tenants.status, "active"),
+                isNull(tenants.deletedAt),
+              ),
+            ),
+        )
+      : [];
+    const ownedUrls = new Set([
+      ...owned.map((row) => row.canonicalUrl),
+      ...ownedElsewhere.map((row) => row.canonicalUrl),
+    ]);
+    const unowned = placed.filter((row) => !ownedUrls.has(row.canonicalUrl));
+    const reporting = yield* reportingNodes(unowned);
+    const reportingIds = [...new Set(reporting.values())];
+    const reportingTenants = reportingIds.length
+      ? yield* query(() =>
+          db
+            .select({ nodeId: nodes.id, tenantId: nodes.tenantId })
+            .from(nodes)
+            .innerJoin(tenants, eq(tenants.id, nodes.tenantId))
+            .where(
+              and(
+                inArray(nodes.id, reportingIds),
+                inArray(nodes.tenantId, [...tenantIds]),
+                eq(tenants.status, "active"),
+                isNull(tenants.deletedAt),
+              ),
+            ),
+        )
+      : [];
+    const tenantOfNode = new Map(reportingTenants.map((row) => [row.nodeId, row.tenantId]));
+    const attributed = [
+      ...owned.flatMap(({ tenantId, ...row }) => (tenantId ? [{ ...row, tenantId }] : [])),
+      ...unowned.flatMap((row) => {
+        const tenantId = tenantOfNode.get(reporting.get(row.data.id) ?? "");
+        return tenantId ? [{ ...row, tenantId }] : [];
+      }),
+    ];
+    for (const row of attributed) {
+      const count = counts.get(row.tenantId) ?? { ended: 0, reported: 0, toReview: 0 };
+      count.ended += 1;
+      if (row.reportId) {
+        count.reported += 1;
+        if (!row.reviewedAt) count.toReview += 1;
+      }
+      counts.set(row.tenantId, count);
+    }
+    return counts;
+  });
 
   const reportingNodeId = Effect.fn("DiscoveryService.reportingNodeId")(function* (
     activity: PublicActivity,
@@ -2382,11 +2474,7 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
       );
       const tenantIds = expected.map((community) => community.tenantId);
       if (tenantIds.length === 0) return [];
-      const nowIso = new Date(now).toISOString();
-      const data = discoveryActivities.data;
-      const startsAt = sql`(${data}->>'startsAt')::timestamptz`;
-      const endsAt = sql`coalesce((${data}->>'endsAt')::timestamptz, ${startsAt})`;
-      const [reports, events] = yield* Effect.all([
+      const [reports, eventsByTenant] = yield* Effect.all([
         query(() =>
           db
             .select()
@@ -2395,32 +2483,9 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
               and(inArray(monthlyReports.tenantId, tenantIds), eq(monthlyReports.month, month)),
             ),
         ),
-        query(() =>
-          db
-            .select({
-              tenantId: nodes.tenantId,
-              ended: sql<number>`count(*)::int`,
-              reported: sql<number>`count(${eventReports.activityId})::int`,
-              toReview: sql<number>`(count(${eventReports.activityId}) filter (where ${eventReports.reviewedAt} is null))::int`,
-            })
-            .from(discoveryActivities)
-            .innerJoin(nodes, eq(nodes.id, discoveryActivities.ownerNodeId))
-            .leftJoin(eventReports, eq(eventReports.activityId, discoveryActivities.id))
-            .where(
-              and(
-                inArray(nodes.tenantId, tenantIds),
-                shownActivity(nowIso),
-                sql`${data}->>'kind' = 'event'`,
-                sql`${startsAt} >= ${window.from.toISOString()}::timestamptz`,
-                sql`${startsAt} < ${window.to.toISOString()}::timestamptz`,
-                sql`${endsAt} <= ${nowIso}::timestamptz`,
-              ),
-            )
-            .groupBy(nodes.tenantId),
-        ),
+        endedMonthEvents(tenantIds, window, now),
       ]);
       const reportByTenant = new Map(reports.map((row) => [row.tenantId, row]));
-      const eventsByTenant = new Map(events.map(({ tenantId, ...counts }) => [tenantId, counts]));
       return expected
         .map((community) => {
           const row = reportByTenant.get(community.tenantId);
