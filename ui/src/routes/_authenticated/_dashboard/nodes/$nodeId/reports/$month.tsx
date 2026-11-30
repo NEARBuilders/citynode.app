@@ -16,7 +16,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import type { AppMessageId } from "@/i18n/catalogs";
-import { appErrorMessage, isPermissionError } from "@/i18n/error-message";
+import { appErrorMessage, isPermissionError, isReportClosedError } from "@/i18n/error-message";
 import {
   resolveAppLocale,
   translateAppMessage,
@@ -77,6 +77,7 @@ function MonthlyReportPage() {
   const valid = isReportMonth(month) && isReportableMonth(month);
   const report = useQuery({ ...monthlyReportQueryOptions(api, nodeId, month), enabled: valid });
   const node = useQuery(nodeByIdQueryOptions(api, nodeId));
+  const [unsaved, setUnsaved] = useState<string | null>(null);
   const sync = useCheckInSync(
     nodeId,
     month,
@@ -140,6 +141,9 @@ function MonthlyReportPage() {
     checkInsSyncedAt,
   } = report.data;
   const editable = canEdit && open;
+  const closedMessage = translate("reports.closed", {
+    month: formatReportMonth(reportMonth(Date.parse(closesAt), -1), locale),
+  });
   const statsFailed = editable && (sync.failed || report.isError);
   const retry = () => {
     if (report.isError) void report.refetch();
@@ -241,6 +245,8 @@ function MonthlyReportPage() {
           initial={saved?.notes ?? ""}
           isEdit={!!saved}
           waiting={sync.syncing}
+          closedMessage={closedMessage}
+          onClosed={setUnsaved}
         />
       ) : saved ? (
         <section className="flex flex-col gap-2" data-testid="monthly-report.notes">
@@ -254,10 +260,23 @@ function MonthlyReportPage() {
       )}
       {canEdit && !open && (
         <p className="text-sm text-muted-foreground" data-testid="monthly-report.closed">
-          {translate("reports.closed", {
-            month: formatReportMonth(reportMonth(Date.parse(closesAt), -1), locale),
-          })}
+          {closedMessage}
         </p>
+      )}
+      {!editable && unsaved && (
+        <Field data-testid="monthly-report.unsaved">
+          <FieldLabel htmlFor="monthly-report-unsaved">
+            {translate("reports.unsavedNotes")}
+          </FieldLabel>
+          <Textarea
+            id="monthly-report-unsaved"
+            data-testid="monthly-report.unsaved-notes"
+            value={unsaved}
+            rows={10}
+            readOnly
+          />
+          <FieldDescription>{translate("reports.unsavedNotesHint")}</FieldDescription>
+        </Field>
       )}
     </MonthlyReportShell>
   );
@@ -385,12 +404,16 @@ function MonthlyReportForm({
   initial,
   isEdit,
   waiting,
+  closedMessage,
+  onClosed,
 }: {
   nodeId: string;
   month: string;
   initial: string;
   isEdit: boolean;
   waiting: boolean;
+  closedMessage: string;
+  onClosed: (unsaved: string | null) => void;
 }) {
   const translate = useAppTranslation();
   const api = useApiClient();
@@ -405,7 +428,15 @@ function MonthlyReportForm({
       await queryClient.invalidateQueries({ queryKey: monthlyReportQueryKeys.all });
       await returnToReport({ nodeId });
     },
-    onError: (error: Error) => toast.error(appErrorMessage(error, translate)),
+    onError: async (error: Error) => {
+      if (!isReportClosedError(error)) {
+        toast.error(appErrorMessage(error, translate));
+        return;
+      }
+      toast.error(closedMessage);
+      onClosed(notes.trim() && notes.trim() !== initial.trim() ? notes : null);
+      await queryClient.invalidateQueries({ queryKey: monthlyReportQueryKeys.all });
+    },
   });
   return (
     <form

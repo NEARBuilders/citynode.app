@@ -432,6 +432,18 @@ export const discoveryMessages = createMessageCatalogs(["en", "es", "fr", "zh"],
     "Ce rapport a été clos à la fin de {month}.",
     "此报告已于{month}底关闭。",
   ],
+  "reports.unsavedNotes": [
+    "Your unsaved changes",
+    "Tus cambios sin guardar",
+    "Vos modifications non enregistrées",
+    "您未保存的更改",
+  ],
+  "reports.unsavedNotesHint": [
+    "These weren't saved because the report closed. Copy them if you want to keep them.",
+    "No se guardaron porque el informe cerró. Cópialos si quieres conservarlos.",
+    "Elles n'ont pas été enregistrées, car le rapport est clos. Copiez-les pour les conserver.",
+    "报告已关闭，这些内容未保存。如需保留，请复制。",
+  ],
   "reports.start": ["Start report", "Empezar informe", "Commencer le rapport", "开始报告"],
   "reports.edit": ["Edit report", "Editar informe", "Modifier le rapport", "编辑报告"],
   "reports.eventsAllReported": [

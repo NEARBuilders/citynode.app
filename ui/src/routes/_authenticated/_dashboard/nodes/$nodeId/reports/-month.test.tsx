@@ -16,6 +16,8 @@ const harness = vi.hoisted(() => ({
     Promise.resolve({ events: 0, truncated: [], failed: [] })) as () => Promise<unknown>,
   synced: [] as unknown[],
   saved: [] as unknown[],
+  save: (() => Promise.resolve({})) as () => Promise<unknown>,
+  toastError: vi.fn(),
   reviewed: [] as unknown[],
   month: "2026-11",
   navigate: vi.fn(async () => {}),
@@ -51,6 +53,8 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => harness.navigate,
 }));
 
+vi.mock("sonner", () => ({ toast: { error: harness.toastError, success: vi.fn() } }));
+
 vi.mock("@/app", () => ({
   useApiClient: () => ({
     getMonthlyReport: () => harness.report(),
@@ -61,7 +65,7 @@ vi.mock("@/app", () => ({
     getNode: async () => ({ id: NODE, name: "Harbor" }),
     saveMonthlyReport: async (input: unknown) => {
       harness.saved.push(input);
-      return {};
+      return harness.save();
     },
     reviewMonthlyReport: async (input: unknown) => {
       harness.reviewed.push(input);
@@ -107,6 +111,8 @@ function renderPage(client = new QueryClient({ defaultOptions: { queries: { retr
 
 beforeEach(() => {
   harness.saved.length = 0;
+  harness.save = () => Promise.resolve({});
+  harness.toastError.mockClear();
   harness.reviewed.length = 0;
   harness.synced.length = 0;
   harness.reconcile = () => Promise.resolve({ events: 0, truncated: [], failed: [] });
@@ -463,6 +469,82 @@ describe("monthly report form", () => {
       "This report closed at the end of December 2026.",
     );
     expect(screen.queryByTestId("monthly-report.notes-input")).toBeNull();
+  });
+
+  function closeOnSave() {
+    let open = true;
+    harness.report = async () => ({
+      report: stored,
+      ...owner,
+      open,
+      closesAt,
+      stats: open ? stats : stored.stats,
+    });
+    harness.save = () => {
+      open = false;
+      return Promise.reject(
+        Object.assign(new Error("closed"), {
+          code: "BAD_REQUEST",
+          data: {
+            invalidFields: ["month"],
+            validationErrors: [{ field: "month", message: "closed", code: "REPORT_CLOSED" }],
+          },
+        }),
+      );
+    };
+  }
+
+  it("says the report closed and keeps unsaved changes to copy when a save misses the deadline", async () => {
+    closeOnSave();
+    renderPage();
+    fireEvent.change(await screen.findByTestId("monthly-report.notes-input"), {
+      target: { value: "Finished on the last evening." },
+    });
+    fireEvent.click(screen.getByTestId("monthly-report.submit"));
+    expect((await screen.findByTestId("monthly-report.closed")).textContent).toBe(
+      "This report closed at the end of December 2026.",
+    );
+    expect(harness.toastError).toHaveBeenCalledWith(
+      "This report closed at the end of December 2026.",
+    );
+    expect(screen.queryByTestId("monthly-report.notes-input")).toBeNull();
+    expect(screen.queryByTestId("monthly-report.submit")).toBeNull();
+    expect(screen.getByTestId("monthly-report.notes").textContent).toContain(
+      "Two meetups and a hackathon.",
+    );
+    expect(screen.getByTestId("monthly-report.unsaved").textContent).toContain(
+      "Your unsaved changes",
+    );
+    const unsaved = screen.getByTestId("monthly-report.unsaved-notes") as HTMLTextAreaElement;
+    expect(unsaved.value).toBe("Finished on the last evening.");
+    expect(unsaved.readOnly).toBe(true);
+    expect(harness.navigate).not.toHaveBeenCalled();
+  });
+
+  it("shows only the closed report when a save with no changes misses the deadline", async () => {
+    closeOnSave();
+    renderPage();
+    fireEvent.click(await screen.findByTestId("monthly-report.submit"));
+    expect(await screen.findByTestId("monthly-report.closed")).toBeTruthy();
+    expect(screen.queryByTestId("monthly-report.notes-input")).toBeNull();
+    expect(screen.getByTestId("monthly-report.notes").textContent).toContain(
+      "Two meetups and a hackathon.",
+    );
+    expect(screen.queryByTestId("monthly-report.unsaved")).toBeNull();
+  });
+
+  it("keeps the form open and says Try again when a save fails for another reason", async () => {
+    harness.report = async () => ({ report: stored, ...owner, open: true, closesAt, stats });
+    harness.save = () => Promise.reject(Object.assign(new Error("bad"), { code: "BAD_REQUEST" }));
+    renderPage();
+    fireEvent.click(await screen.findByTestId("monthly-report.submit"));
+    await waitFor(() =>
+      expect(harness.toastError).toHaveBeenCalledWith(
+        "This action could not be completed. Try again.",
+      ),
+    );
+    expect(screen.getByTestId("monthly-report.notes-input")).toBeTruthy();
+    expect(screen.queryByTestId("monthly-report.closed")).toBeNull();
   });
 
   it("has no report for a month before November 2026", async () => {

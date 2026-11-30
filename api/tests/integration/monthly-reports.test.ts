@@ -380,7 +380,10 @@ describe("monthly reports", () => {
     ).toMatchObject({ report: null, canEdit: true, open: false, stats: null });
     await expect(
       city.owner.saveMonthlyReport({ nodeId: city.node.id, month: closed, notes: "Late" }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      data: { validationErrors: [expect.objectContaining({ code: "REPORT_CLOSED" })] },
+    });
     for (const call of [
       () => city.owner.getMonthlyReport({ nodeId: city.node.id, month: month(1) }),
       () => city.owner.saveMonthlyReport({ nodeId: city.node.id, month: month(1), notes: "Soon" }),

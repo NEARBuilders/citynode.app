@@ -74,6 +74,21 @@ function errorData(error: unknown) {
   return data && typeof data === "object" ? data : undefined;
 }
 
+function hasValidationErrorCode(error: unknown, validationCode: string) {
+  const { code } = errorStatusAndCode(error);
+  const data = errorData(error);
+  const validationErrors = data ? Reflect.get(data, "validationErrors") : undefined;
+  return (
+    code === "BAD_REQUEST" &&
+    Array.isArray(validationErrors) &&
+    validationErrors.some((entry) => entry?.code === validationCode)
+  );
+}
+
+export function isReportClosedError(error: unknown) {
+  return hasValidationErrorCode(error, "REPORT_CLOSED");
+}
+
 function stakingPoolErrorMessage(error: unknown): AppMessageId | null {
   const { code } = errorStatusAndCode(error);
   const data = errorData(error);
@@ -84,14 +99,7 @@ function stakingPoolErrorMessage(error: unknown): AppMessageId | null {
   ) {
     return "stake.poolCheckFailed";
   }
-  const validationErrors = data ? Reflect.get(data, "validationErrors") : undefined;
-  if (
-    code === "BAD_REQUEST" &&
-    Array.isArray(validationErrors) &&
-    validationErrors.some((entry) => entry?.code === "STAKING_POOL_NOT_APPROVED")
-  ) {
-    return "tenant.notApprovedPool";
-  }
+  if (hasValidationErrorCode(error, "STAKING_POOL_NOT_APPROVED")) return "tenant.notApprovedPool";
   return null;
 }
 
