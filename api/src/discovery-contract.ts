@@ -376,7 +376,7 @@ export const discoveryContract = {
   reportDiscoveryContent: oc
     .input(reportInput)
     .output(z.object({ success: z.boolean() }))
-    .errors({ NOT_FOUND, BAD_REQUEST }),
+    .errors({ NOT_FOUND, BAD_REQUEST, TOO_MANY_REQUESTS: {} }),
   moderateDiscoveryReport: oc
     .input(
       z.object({

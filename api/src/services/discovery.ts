@@ -287,6 +287,16 @@ export interface DiscoveryConfig {
   lumaWebhookSecrets?: string;
 }
 
+export interface ReportSender {
+  network: string | null;
+  userId: string | null;
+}
+
+const REPORT_WINDOW_MS = 60 * 60_000;
+const REPORTS_PER_SENDER = 20;
+const REPORTS_PER_SENDER_PER_TARGET = 3;
+const hashSender = (sender: string) => createHash("sha256").update(sender).digest("hex");
+
 const PLACE_TREE_TTL_MS = 5 * 60_000;
 const PLACE_MATCHER_TTL_MS = 10 * 60_000;
 
@@ -1739,10 +1749,12 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
         isAdmin,
         nodes: yield* list({}),
         curators: curators.map((r) => r.userId),
-        reports: reports.map(({ token: _token, ...r }) => ({
-          ...r,
-          createdAt: r.createdAt.toISOString(),
-        })),
+        reports: reports.map(
+          ({ token: _token, senderNetwork: _network, senderUser: _user, ...r }) => ({
+            ...r,
+            createdAt: r.createdAt.toISOString(),
+          }),
+        ),
       };
     }),
     setCurator: Effect.fn("DiscoveryService.setCurator")(function* (
@@ -1786,42 +1798,70 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
       );
       return { success: true };
     }),
-    report: Effect.fn("DiscoveryService.report")(function* (input: {
-      targetId: string;
-      kind: "profile" | "activity";
-      reason: string;
-      token: string;
-    }) {
-      const activity = input.kind === "activity" ? yield* publicActivity(input.targetId) : null;
-      const lockId = input.kind === "profile" ? input.targetId : (activity?.ownerNodeId ?? null);
-      if (input.kind === "profile" ? !(yield* eligibleProfile(input.targetId)) : !activity) {
+    report: Effect.fn("DiscoveryService.report")(function* (
+      input: {
+        targetId: string;
+        kind: "profile" | "activity";
+        reason: string;
+        token: string;
+      },
+      sender: ReportSender,
+    ) {
+      const visible =
+        input.kind === "profile"
+          ? yield* eligibleProfile(input.targetId)
+          : yield* publicActivity(input.targetId);
+      if (!visible) {
         return yield* Effect.fail(new ORPCError("NOT_FOUND"));
       }
+      const since = new Date((yield* Clock.currentTimeMillis) - REPORT_WINDOW_MS);
+      const senderNetwork = hashSender(`network:${sender.network ?? "unknown"}`);
+      const senderUser = sender.userId ? hashSender(`user:${sender.userId}`) : null;
+      const senders = [
+        { column: discoveryReports.senderNetwork, hash: senderNetwork },
+        ...(senderUser ? [{ column: discoveryReports.senderUser, hash: senderUser }] : []),
+      ];
+      yield* query(() =>
+        db
+          .update(discoveryReports)
+          .set({ senderNetwork: null, senderUser: null })
+          .where(
+            and(isNotNull(discoveryReports.senderNetwork), lt(discoveryReports.createdAt, since)),
+          ),
+      );
       yield* query(() =>
         db.transaction(async (tx) => {
-          if (lockId)
-            await tx.select({ id: nodes.id }).from(nodes).where(eq(nodes.id, lockId)).for("update");
-          else
-            await tx
-              .select({ id: discoveryActivities.id })
-              .from(discoveryActivities)
-              .where(eq(discoveryActivities.id, input.targetId))
-              .for("update");
-          const recent = await tx
+          for (const hash of senders.map(({ hash }) => hash).sort())
+            await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${hash}, 0))`);
+          const [sent] = await tx
             .select({ id: discoveryReports.id })
             .from(discoveryReports)
             .where(
               and(
+                eq(discoveryReports.token, input.token),
                 eq(discoveryReports.targetId, input.targetId),
-                gte(discoveryReports.createdAt, new Date(Date.now() - 3600000)),
               ),
+            );
+          if (sent) return;
+          for (const { column, hash } of senders) {
+            const recent = await tx
+              .select({ targetId: discoveryReports.targetId })
+              .from(discoveryReports)
+              .where(and(eq(column, hash), gte(discoveryReports.createdAt, since)))
+              .limit(REPORTS_PER_SENDER);
+            if (
+              recent.length >= REPORTS_PER_SENDER ||
+              recent.filter(({ targetId }) => targetId === input.targetId).length >=
+                REPORTS_PER_SENDER_PER_TARGET
             )
-            .limit(20);
-          if (recent.length >= 20)
-            throw new ORPCError("BAD_REQUEST", {
-              message: "This content has already received many reports. Please try again later.",
-            });
-          await tx.insert(discoveryReports).values(input).onConflictDoNothing();
+              throw new ORPCError("TOO_MANY_REQUESTS", {
+                message: "You've sent several reports recently. Please try again later.",
+              });
+          }
+          await tx
+            .insert(discoveryReports)
+            .values({ ...input, senderNetwork, senderUser })
+            .onConflictDoNothing();
         }),
       );
       return { success: true };

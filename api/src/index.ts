@@ -9,6 +9,7 @@ import { contract, type EventOnboardingCodeSchema } from "./contract";
 import { DatabaseLive } from "./db/layer";
 import { activateCommunity } from "./lib/activate-community";
 import type { AuthPluginContext as AuthContext } from "./lib/auth-types.gen";
+import { clientNetwork } from "./lib/client-address";
 import {
   type AuthClient,
   ensureCommunityJoinCode,
@@ -1014,9 +1015,12 @@ export default createPlugin.withPlugins<PluginsClient>()({
         const services = yield* ApiServices;
         return yield* services.discovery.feature(input, context);
       }),
-      reportDiscoveryContent: builder.reportDiscoveryContent.effect(function* ({ input }) {
+      reportDiscoveryContent: builder.reportDiscoveryContent.effect(function* ({ input, context }) {
         const services = yield* ApiServices;
-        return yield* services.discovery.report(input);
+        return yield* services.discovery.report(input, {
+          network: clientNetwork(new Headers(context.reqHeaders)),
+          userId: context.user && !context.user.isAnonymous ? context.user.id : null,
+        });
       }),
       moderateDiscoveryReport: builder.moderateDiscoveryReport.effect(function* ({
         input,

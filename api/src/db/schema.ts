@@ -211,9 +211,19 @@ export const discoveryReports = pgTable(
     note: text("note").default("").notNull(),
     resolved: boolean("resolved").default(false).notNull(),
     token: uuid("token").notNull(),
+    senderNetwork: text("sender_network"),
+    senderUser: text("sender_user"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (t) => ({ tokenTarget: uniqueIndex("discovery_report_token_target").on(t.token, t.targetId) }),
+  (t) => ({
+    tokenTarget: uniqueIndex("discovery_report_token_target").on(t.token, t.targetId),
+    senderNetwork: index("discovery_report_sender_network")
+      .on(t.senderNetwork, t.createdAt)
+      .where(sql`sender_network IS NOT NULL`),
+    senderUser: index("discovery_report_sender_user")
+      .on(t.senderUser, t.createdAt)
+      .where(sql`sender_user IS NOT NULL`),
+  }),
 );
 
 export const discoveryMeasurements = pgTable(
