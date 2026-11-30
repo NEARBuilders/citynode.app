@@ -100,4 +100,34 @@ describe("ActivityEditor", () => {
     await screen.findByTestId("discovery-edit-activity-e1");
     expect(screen.getByRole("button", { name: "More for Launch Night" })).toBeTruthy();
   });
+
+  it("offers organizers the onboarding menu on a main-calendar event", async () => {
+    const startsAt = new Date(Date.now() + 86_400_000).toISOString();
+    api.listDiscoveryActivities.mockResolvedValue([
+      {
+        id: "main-1",
+        ownerNodeId: null,
+        nodeIds: ["n1"],
+        kind: "event",
+        status: "published",
+        title: "Main Calendar Meetup",
+        url: "https://luma.com/main-meetup",
+        startsAt,
+        endsAt: startsAt,
+        timezone: "UTC",
+        luma: { calendarId: "cal-main", eventId: "evt-main" },
+      },
+    ]);
+    api.listDiscoveryLumaCalendars.mockResolvedValue([]);
+    const client = new QueryClient();
+    clients.push(client);
+    render(
+      <QueryClientProvider client={client}>
+        <ActivityEditor nodeId="n1" canOnboard />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByTestId("activity-editor.main-calendar-main-1");
+    expect(screen.getByRole("button", { name: "More for Main Calendar Meetup" })).toBeTruthy();
+  });
 });

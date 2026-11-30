@@ -1932,7 +1932,19 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
           .innerJoin(tenants, eq(nodes.tenantId, tenants.id))
           .where(eq(discoveryActivities.id, eventId)),
       );
-      return row ?? null;
+      if (row) return row;
+      const event = yield* activityById(eventId);
+      if (!event || event.ownerNodeId || event.kind !== "event") return null;
+      const nodeId = yield* reportingNodeId(event);
+      if (!nodeId) return null;
+      const [reporting] = yield* query(() =>
+        db
+          .select({ organizationId: tenants.orgId })
+          .from(nodes)
+          .innerJoin(tenants, eq(nodes.tenantId, tenants.id))
+          .where(eq(nodes.id, nodeId)),
+      );
+      return reporting ? { event, organizationId: reporting.organizationId } : null;
     }),
     organizationEvents: Effect.fn("DiscoveryService.organizationEvents")(function* (
       organizationIds: string[],
@@ -1961,6 +1973,7 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
           .select({
             organizationId: tenants.orgId,
             communityName: tenants.name,
+            nodeId: nodes.id,
             event: discoveryActivities.data,
           })
           .from(tenants)
@@ -1981,11 +1994,15 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
             ),
           ),
       );
+      const ownedByNode = new Map<string, { organizationId: string; owned: NodeActivity[] }>();
       for (const row of rows) {
         const entry = row.organizationId ? byOrganization.get(row.organizationId) : undefined;
-        if (!entry) continue;
+        if (!entry || !row.organizationId) continue;
         entry.communityName ??= row.communityName;
+        if (row.nodeId && !ownedByNode.has(row.nodeId))
+          ownedByNode.set(row.nodeId, { organizationId: row.organizationId, owned: [] });
         if (row.event?.kind !== "event") continue;
+        if (row.nodeId) ownedByNode.get(row.nodeId)!.owned.push(row.event);
         entry.events.push({
           id: row.event.id,
           title: row.event.title,
@@ -1993,6 +2010,21 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
           status: row.event.status,
           publishedAt: row.event.publishedAt,
         });
+      }
+      for (const [nodeId, { organizationId, owned }] of ownedByNode) {
+        const entry = byOrganization.get(organizationId)!;
+        const listed = new Set(entry.events.map((event) => event.id));
+        for (const event of yield* reportedPlaceEvents(nodeId, owned)) {
+          if (listed.has(event.id) || (publicOnly && event.status !== "published")) continue;
+          listed.add(event.id);
+          entry.events.push({
+            id: event.id,
+            title: event.title,
+            startsAt: event.startsAt,
+            status: event.status,
+            publishedAt: event.publishedAt,
+          });
+        }
       }
       return byOrganization;
     }),
