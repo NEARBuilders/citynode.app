@@ -183,7 +183,7 @@ export const discoveryActivities = pgTable(
   (table) => ({
     placeIdx: index("discovery_activities_place_idx").on(table.placeId),
     manualUrl: uniqueIndex("discovery_manual_url")
-      .on(table.canonicalUrl)
+      .on(table.ownerNodeId, table.canonicalUrl)
       .where(sql`${table.data}->'luma' IS NULL AND ${table.ownerNodeId} IS NOT NULL`),
     lumaNodeUrl: uniqueIndex("discovery_luma_node_url")
       .on(table.ownerNodeId, table.canonicalUrl)

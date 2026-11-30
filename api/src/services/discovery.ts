@@ -138,6 +138,14 @@ function shownActivity(now: string) {
   );
 }
 
+const isOut = (activity: DiscoveryActivity | PublicActivity, now: number) =>
+  activity.status !== "draft" && Date.parse(activity.publishedAt) <= now;
+
+const linkInUse = (holder: string) =>
+  new ORPCError("BAD_REQUEST", {
+    message: `${holder} already uses this link. Give each event its own page link, like its Luma or Meetup page.`,
+  });
+
 function canonicalActivityUrl(value: string) {
   const url = new URL(value);
   url.hash = "";
@@ -968,6 +976,7 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
     for (const nodeId of new Set(input.nodeIds)) {
       if (!initial?.nodeIds.includes(nodeId)) yield* authorize(nodeId, context, area);
     }
+    const now = yield* Clock.currentTimeMillis;
     return yield* query(() =>
       db.transaction(async (tx) => {
         await tx
@@ -1018,21 +1027,41 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
           nodeIds: [...new Set(input.nodeIds)],
           url: canonicalActivityUrl(input.url),
         };
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${data.url}, 0))`);
         const [duplicate] = await tx
           .select()
           .from(discoveryActivities)
           .where(
             and(
               eq(discoveryActivities.canonicalUrl, data.url),
-              isNotNull(discoveryActivities.ownerNodeId),
+              eq(discoveryActivities.ownerNodeId, data.ownerNodeId),
               ne(discoveryActivities.id, data.id),
             ),
           )
           .limit(1);
-        if (duplicate)
-          throw new ORPCError("BAD_REQUEST", {
-            message: `"${duplicate.data.title}" already uses this link. Give each event its own page link, like its Luma or Meetup page.`,
-          });
+        if (duplicate) throw linkInUse(`"${duplicate.data.title}"`);
+        const keepsPublicLink = previous?.url === data.url && isOut(previous, now);
+        if (data.status !== "draft" && !keepsPublicLink) {
+          const [elsewhere] = await tx
+            .select({ id: discoveryActivities.id })
+            .from(discoveryActivities)
+            .innerJoin(nodes, eq(nodes.id, discoveryActivities.ownerNodeId))
+            .innerJoin(tenants, eq(tenants.id, nodes.tenantId))
+            .innerJoin(discoveryProfiles, eq(discoveryProfiles.nodeId, nodes.id))
+            .where(
+              and(
+                eq(discoveryActivities.canonicalUrl, data.url),
+                ne(discoveryActivities.ownerNodeId, data.ownerNodeId),
+                sql`${discoveryActivities.data}->>'status' <> 'draft'`,
+                sql`(${discoveryActivities.data}->>'publishedAt')::timestamptz <= ${new Date(now).toISOString()}`,
+                eq(tenants.status, "active"),
+                listedNode,
+                sql`${discoveryProfiles.data}->>'published' = 'true'`,
+              ),
+            )
+            .limit(1);
+          if (elsewhere) throw linkInUse("Another community's event");
+        }
         await tx
           .insert(discoveryActivities)
           .values({ id: data.id, ownerNodeId: data.ownerNodeId, canonicalUrl: data.url, data })

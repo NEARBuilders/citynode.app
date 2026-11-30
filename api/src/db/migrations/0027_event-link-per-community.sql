@@ -1,0 +1,2 @@
+DROP INDEX IF EXISTS "discovery_manual_url";--> statement-breakpoint
+CREATE UNIQUE INDEX "discovery_manual_url" ON "discovery_activities" USING btree ("owner_node_id","canonical_url") WHERE "discovery_activities"."data"->'luma' IS NULL AND "discovery_activities"."owner_node_id" IS NOT NULL;
