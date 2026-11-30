@@ -1,14 +1,17 @@
 import { randomBytes } from "node:crypto";
 import { resolveTxt } from "node:dns/promises";
 import { ORPCError } from "@orpc/server";
-import { and, eq, inArray, not, notLike, or } from "drizzle-orm";
+import { and, eq, inArray, not, notLike, or, sql } from "drizzle-orm";
 import { Context, DateTime, Effect, Layer } from "effect";
+import type { Database } from "../db";
 import { DatabaseTag } from "../db/layer";
 import {
   domainBindings as domainBindingsTable,
   nodes as nodesTable,
   ONE_PRIMARY_BINDING_INDEX,
   places as placesTable,
+  RESERVED_HOSTNAME_INDEX,
+  TENANT_HOSTNAME_INDEX,
   type tenantStatus,
   tenants as tenantsTable,
 } from "../db/schema";
@@ -177,6 +180,20 @@ function generateVerificationToken(): string {
   return randomBytes(24).toString("hex");
 }
 
+type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+const reservesHostname = or(
+  eq(domainBindingsTable.isVerified, true),
+  notLike(domainBindingsTable.hostname, "%.%"),
+);
+
+const hostnameInUse = (hostname: string) =>
+  new ORPCError("CONFLICT", { message: "Hostname already in use", data: { hostname } });
+
+const isHostnameViolation = (error: unknown) =>
+  isUniqueViolation(error, RESERVED_HOSTNAME_INDEX) ||
+  isUniqueViolation(error, TENANT_HOSTNAME_INDEX);
+
 export interface TenantsConfig {
   gatewayDomains: string[];
 }
@@ -220,6 +237,22 @@ export const TenantsLive = Layer.effect(
 
     const isGatewayZoneHostname = (hostname: string) =>
       gatewayDomains.some((domain) => hostname.endsWith(`.${domain}`));
+
+    const holderOf = (hostname: string) =>
+      and(
+        eq(domainBindingsTable.hostname, hostname),
+        isGatewayZoneHostname(hostname) ? undefined : reservesHostname,
+      );
+
+    const claimHostname = async (tx: Tx, hostname: string) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${hostname}, 0))`);
+      const [holder] = await tx
+        .select({ id: domainBindingsTable.id })
+        .from(domainBindingsTable)
+        .where(holderOf(hostname))
+        .limit(1);
+      if (holder) throw hostnameInUse(hostname);
+    };
 
     const query = <T>(run: () => Promise<T>): TenantEffect<T> =>
       Effect.tryPromise({ try: run, catch: toOrpcError });
@@ -317,12 +350,7 @@ export const TenantsLive = Layer.effect(
           })
           .from(domainBindingsTable)
           .innerJoin(tenantsTable, eq(domainBindingsTable.tenantId, tenantsTable.id))
-          .where(
-            or(
-              eq(domainBindingsTable.isVerified, true),
-              notLike(domainBindingsTable.hostname, "%.%"),
-            ),
-          ),
+          .where(reservesHostname),
       ),
 
       listBindingsForTenant: Effect.fn("TenantsService.listBindingsForTenant")(
@@ -356,17 +384,20 @@ export const TenantsLive = Layer.effect(
         const verifiedAt = autoVerified ? yield* DateTime.nowAsDate : null;
         const rows = yield* Effect.tryPromise({
           try: () =>
-            db
-              .insert(domainBindingsTable)
-              .values({
-                tenantId: input.tenantId,
-                hostname,
-                isPrimary: input.isPrimary ?? false,
-                isVerified: autoVerified,
-                verifiedAt,
-                verificationToken: generateVerificationToken(),
-              })
-              .returning(),
+            db.transaction(async (tx) => {
+              await claimHostname(tx, hostname);
+              return tx
+                .insert(domainBindingsTable)
+                .values({
+                  tenantId: input.tenantId,
+                  hostname,
+                  isPrimary: input.isPrimary ?? false,
+                  isVerified: autoVerified,
+                  verifiedAt,
+                  verificationToken: generateVerificationToken(),
+                })
+                .returning();
+            }),
           catch: (error) =>
             isUniqueViolation(error, ONE_PRIMARY_BINDING_INDEX)
               ? new ORPCError("CONFLICT", {
@@ -374,11 +405,8 @@ export const TenantsLive = Layer.effect(
                     "This tenant already has a primary domain. Add it as a secondary, then use setPrimaryBinding.",
                   data: { tenantId: input.tenantId },
                 })
-              : isUniqueViolation(error)
-                ? new ORPCError("CONFLICT", {
-                    message: "Hostname already in use",
-                    data: { hostname },
-                  })
+              : isHostnameViolation(error)
+                ? hostnameInUse(hostname)
                 : toOrpcError(error),
         });
         const [row] = rows;
@@ -581,33 +609,20 @@ export const TenantsLive = Layer.effect(
 
       spawnTenant: Effect.fn("TenantsService.spawnTenant")(function* (input) {
         const hostname = yield* validateHostname(input.hostname, input.allowReservedHostname);
-        return yield* query(() =>
+        const create = () =>
           db.transaction(async (tx) => {
-            const [existingTenant, existingBinding] = await Promise.all([
-              tx
-                .select({ id: tenantsTable.id })
-                .from(tenantsTable)
-                .where(eq(tenantsTable.accountId, input.ownerAccountId))
-                .limit(1),
-              tx
-                .select({ id: domainBindingsTable.id })
-                .from(domainBindingsTable)
-                .where(eq(domainBindingsTable.hostname, hostname))
-                .limit(1),
-            ]);
-
-            if (existingTenant.length > 0) {
+            const [existingTenant] = await tx
+              .select({ id: tenantsTable.id })
+              .from(tenantsTable)
+              .where(eq(tenantsTable.accountId, input.ownerAccountId))
+              .limit(1);
+            if (existingTenant) {
               throw new ORPCError("CONFLICT", {
                 message: "Tenant with this accountId already exists",
                 data: { accountId: input.ownerAccountId },
               });
             }
-            if (existingBinding.length > 0) {
-              throw new ORPCError("CONFLICT", {
-                message: "Hostname already in use",
-                data: { hostname },
-              });
-            }
+            await claimHostname(tx, hostname);
 
             const [tenant] = await tx
               .insert(tenantsTable)
@@ -641,8 +656,12 @@ export const TenantsLive = Layer.effect(
             }
 
             return { tenant: toTenantRecord(tenant), binding: toBindingRecord(binding) };
-          }),
-        );
+          });
+        return yield* Effect.tryPromise({
+          try: create,
+          catch: (error) =>
+            isHostnameViolation(error) ? hostnameInUse(hostname) : toOrpcError(error),
+        });
       }),
 
       updateTenant: Effect.fn("TenantsService.updateTenant")(function* (id, input) {
