@@ -9,9 +9,21 @@ type Overrides = {
   publishedAt?: string;
 };
 
-async function community({ listed = true } = {}) {
+async function community({
+  listed = true,
+  parentPlaceId,
+}: {
+  listed?: boolean;
+  parentPlaceId?: string;
+} = {}) {
   const slug = `links-${crypto.randomUUID().slice(0, 8)}`;
-  const { node } = await activateTestNode({ slug, name: slug, kind: "city", orgId: `org-${slug}` });
+  const { node, place } = await activateTestNode({
+    slug,
+    name: slug,
+    kind: "city",
+    orgId: `org-${slug}`,
+    parentPlaceId,
+  });
   const owner = await getPluginClient(orgContext(`owner-${slug}`, `org-${slug}`));
   const publishProfile = (published: boolean) =>
     owner.saveDiscoveryProfile({
@@ -43,7 +55,7 @@ async function community({ listed = true } = {}) {
   });
   const save = (url: string, overrides?: Overrides) =>
     owner.saveDiscoveryActivity(event(url, overrides));
-  return { node, owner, event, save, publishProfile };
+  return { node, place, owner, event, save, publishProfile };
 }
 
 const freshLink = () => `https://luma.com/meetup-${crypto.randomUUID()}`;
@@ -114,6 +126,20 @@ describe("event links across communities", () => {
     await expect(edit({ status: "cancelled" })).resolves.toMatchObject({ status: "cancelled" });
     await edit({ status: "draft" });
     await expect(edit({ status: "published" })).rejects.toMatchObject(takenElsewhere);
+  });
+
+  it("show each community its own event when two public ones share a link", async () => {
+    const parent = await community();
+    const child = await community({ listed: false, parentPlaceId: parent.place.id });
+    const link = freshLink();
+    await child.save(link, { title: "Child copy" });
+    await parent.save(link, { title: "Parent copy" });
+    await child.publishProfile(true);
+
+    const titles = async (nodeId: string) =>
+      (await parent.owner.getDiscoveryNode({ nodeId }))?.events.map((event) => event.title);
+    expect(await titles(parent.node.id)).toEqual(["Parent copy"]);
+    expect(await titles(child.node.id)).toEqual(["Child copy"]);
   });
 
   it("stay unique inside one community, drafts included", async () => {

@@ -146,6 +146,15 @@ const linkInUse = (holder: string) =>
     message: `${holder} already uses this link. Give each event its own page link, like its Luma or Meetup page.`,
   });
 
+function oneCopyPerLink(nodeId: string, activities: PublicActivity[]) {
+  const rank = ({ ownerNodeId }: PublicActivity) =>
+    ownerNodeId === nodeId ? 0 : ownerNodeId ? 1 : 2;
+  const kept = new Map<string, PublicActivity>();
+  for (const activity of [...activities].sort((a, b) => rank(a) - rank(b)))
+    if (!kept.has(activity.url)) kept.set(activity.url, activity);
+  return [...kept.values()];
+}
+
 function canonicalActivityUrl(value: string) {
   const url = new URL(value);
   url.hash = "";
@@ -825,15 +834,13 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
       ).map((r) => r.node.id),
     );
     const byNode = new Map<string, PublicActivity[]>();
-    for (const activity of [...activities].sort(
-      (a, b) => Number(!a.ownerNodeId) - Number(!b.ownerNodeId),
-    ))
+    for (const activity of activities)
       for (const id of activity.nodeIds) {
-        const group = byNode.get(id) ?? [];
-        if (group.some((other) => other.url === activity.url)) continue;
-        group.push(activity);
-        byNode.set(id, group);
+        const group = byNode.get(id);
+        if (group) group.push(activity);
+        else byNode.set(id, [activity]);
       }
+    for (const [id, group] of byNode) byNode.set(id, oneCopyPerLink(id, group));
     const now = yield* Clock.currentTimeMillis;
     const features = yield* query(() =>
       db
