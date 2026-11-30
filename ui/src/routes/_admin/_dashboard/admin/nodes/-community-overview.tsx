@@ -33,6 +33,7 @@ import { tenantByIdQueryOptions } from "@/lib/queries/tenants";
 import { Disclosure, ListSkeleton, RawJsonDisclosure, StatFigure, StatGrid } from "../-admin-ui";
 import { CommunityJoinTrend } from "../-community-join-chart";
 import type { JoinsTenant } from "../-community-joins";
+import { CommunityJoinRepair } from "./-community-join-repair";
 import {
   type AttentionItem,
   communityAttention,
@@ -301,6 +302,7 @@ export function CommunityOverview({
 
   return (
     <div className="flex flex-col gap-12">
+      <CommunityJoinRepair nodeId={node.id} />
       {attention.length > 0 && (
         <section className="flex flex-col gap-6">
           <SectionHeader
