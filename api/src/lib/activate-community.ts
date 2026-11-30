@@ -40,13 +40,18 @@ export async function activateCommunity(
   const existing = await existingActivation(deps, place, repairClients);
   if (existing) return existing;
 
-  let organization: { id: string };
-  try {
-    organization = await auth.createOrganization({ name: place.name, slug: place.slug });
-  } catch (error) {
-    if (!(error instanceof ORPCError && error.code === "CONFLICT")) throw error;
-    const raced = await existingActivation(deps, place, repairClients);
-    if (raced) return raced;
+  let organization: { id: string } | undefined;
+  for (const slug of organizationSlugs(place.slug)) {
+    try {
+      organization = await auth.createOrganization({ name: place.name, slug });
+      break;
+    } catch (error) {
+      if (!(error instanceof ORPCError && error.code === "CONFLICT")) throw error;
+      const raced = await existingActivation(deps, place, repairClients);
+      if (raced) return raced;
+    }
+  }
+  if (!organization) {
     throw new ORPCError("CONFLICT", {
       message: "This community's name is already used by another community",
     });
@@ -73,6 +78,16 @@ export async function activateCommunity(
     joinCode: linked.joinCode,
     alreadyActivated: !linked.created,
   };
+}
+
+function organizationSlugs(placeSlug: string): string[] {
+  const suffix = () => crypto.randomUUID().slice(0, 6);
+  return [
+    placeSlug,
+    `${placeSlug}-community`,
+    `${placeSlug}-${suffix()}`,
+    `${placeSlug}-${suffix()}`,
+  ];
 }
 
 async function linkOrganization(

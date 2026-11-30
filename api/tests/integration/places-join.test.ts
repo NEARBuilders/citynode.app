@@ -500,6 +500,45 @@ describe("places activation + join flow", () => {
       organizationId: "org-togo",
       alreadyActivated: true,
     });
+    expect(orgsBySlug.has("org-togo-community")).toBe(false);
+  });
+
+  it("starts a place whose handle another organization already uses", async () => {
+    await ensurePlace("penang", "Penang");
+    await ensurePlace("kedah", "Kedah");
+    for (const slug of ["penang", "kedah", "kedah-community"]) {
+      orgsBySlug.set(`org-${slug}`, { id: `org-${slug}`, name: `${slug} friends`, slug });
+    }
+    const caller = await getPluginClient(authedContext("handle-activator"), {
+      auth: authStubFor(authedContext("handle-activator")),
+    } as never);
+
+    const penang = await caller.activateCommunity({ place: "penang" });
+    expect(penang).toMatchObject({
+      slug: "penang",
+      organizationId: "org-penang-community",
+      joinCode: "join-code-penang-community",
+      alreadyActivated: false,
+    });
+    const kedah = await caller.activateCommunity({ place: "kedah" });
+    expect(kedah).toMatchObject({ slug: "kedah", alreadyActivated: false });
+    expect(kedah.organizationId).toMatch(/^org-kedah-[0-9a-f]{6}$/);
+
+    const linked = await testingDb()
+      .select({ id: nodesTable.id, orgId: nodesTable.orgId })
+      .from(nodesTable)
+      .where(sql`${nodesTable.id} in (${penang.nodeId}, ${kedah.nodeId})`);
+    expect(Object.fromEntries(linked.map((node) => [node.id, node.orgId]))).toEqual({
+      [penang.nodeId]: penang.organizationId,
+      [kedah.nodeId]: kedah.organizationId,
+    });
+    expect(orgsBySlug.get("org-penang")?.name).toBe("penang friends");
+    expect(deletedOrganizations).not.toContain("org-penang");
+
+    await expect(caller.activateCommunity({ place: "penang" })).resolves.toMatchObject({
+      organizationId: "org-penang-community",
+      alreadyActivated: true,
+    });
   });
 
   it("activates and joins a seeded city through its short form", async () => {
