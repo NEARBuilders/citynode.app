@@ -100,4 +100,31 @@ describe("ActivityEditor", () => {
     await screen.findByTestId("discovery-edit-activity-e1");
     expect(screen.getByRole("button", { name: "More for Launch Night" })).toBeTruthy();
   });
+
+  it("hides an event's onboarding menu while the community can't run stations", async () => {
+    const startsAt = new Date(Date.now() + 86_400_000).toISOString();
+    api.listDiscoveryActivities.mockResolvedValue([
+      {
+        id: "e1",
+        ownerNodeId: "n1",
+        kind: "event",
+        status: "published",
+        title: "Launch Night",
+        startsAt,
+        endsAt: startsAt,
+        timezone: "UTC",
+      },
+    ]);
+    api.listDiscoveryLumaCalendars.mockResolvedValue([]);
+    const client = new QueryClient();
+    clients.push(client);
+    render(
+      <QueryClientProvider client={client}>
+        <ActivityEditor nodeId="n1" canOnboard stationsOpen={false} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByTestId("discovery-edit-activity-e1");
+    expect(screen.queryByRole("button", { name: "More for Launch Night" })).toBeNull();
+  });
 });

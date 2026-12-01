@@ -24,10 +24,16 @@ interface StandingJoinTarget {
   name: string;
 }
 
+const STANDING_JOIN_EVENT_PREFIX = "join:";
+
+export function isStandingJoinCode(code: { eventId: string | null }): boolean {
+  return !!code.eventId?.startsWith(STANDING_JOIN_EVENT_PREFIX);
+}
+
 export function createStandingJoinCode(auth: AuthClient, input: StandingJoinTarget) {
   return auth.createOnboardingCode({
     organizationId: input.organizationId,
-    eventId: `join:${input.slug}`,
+    eventId: `${STANDING_JOIN_EVENT_PREFIX}${input.slug}`,
     eventName: `Join ${input.name}`,
     maxUses: STANDING_JOIN_CODE_MAX_USES,
     expiresAt: new Date(Date.now() + STANDING_JOIN_CODE_LIFETIME_MS),
@@ -39,7 +45,7 @@ function storedJoinCode(metadata: unknown): string | null {
   return (metadata as { joinCodeId: string }).joinCodeId;
 }
 
-function denied(error: unknown): boolean {
+export function denied(error: unknown): boolean {
   return (
     error instanceof ORPCError && (error.code === "FORBIDDEN" || error.code === "UNAUTHORIZED")
   );
@@ -58,6 +64,8 @@ function managesOrganization(role: string): boolean {
 
 type MintResult = { code: string } | { code: null; cause: unknown };
 
+export type ElevatedResult<T> = { ok: true; value: T } | { ok: false; cause: unknown };
+
 function causeOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -71,48 +79,40 @@ function logJoinCodeFailure(
   return Effect.runPromise(log(`[JoinCode] ${message}`, details));
 }
 
-async function mintAsPlatformAdmin(
+export async function asPlatformAdmin<T>(
   auth: AuthClient,
-  input: StandingJoinTarget,
+  organizationId: string,
+  task: () => Promise<T>,
   denial: unknown,
-): Promise<MintResult> {
+): Promise<ElevatedResult<T>> {
   let undo: (() => Promise<unknown>) | null = null;
   try {
     const session = await auth.getSession();
     const userId = session.user?.id;
-    if (session.user?.role !== "admin" || !userId) return { code: null, cause: denial };
+    if (session.user?.role !== "admin" || !userId) return { ok: false, cause: denial };
     const existingRole = await auth
-      .getActiveMemberRole({ organizationId: input.organizationId })
+      .getActiveMemberRole({ organizationId })
       .then((result) => result.role)
       .catch((error: unknown) => {
         if (hiddenMembership(error)) return null;
         throw error;
       });
     if (!existingRole) {
-      await auth.adminAddMember({
-        organizationId: input.organizationId,
-        userId,
-        role: "admin",
-      });
-      undo = () => auth.adminRemoveMember({ organizationId: input.organizationId, userId });
+      await auth.adminAddMember({ organizationId, userId, role: "admin" });
+      undo = () => auth.adminRemoveMember({ organizationId, userId });
     } else if (!managesOrganization(existingRole)) {
-      await auth.adminUpdateMemberRole({
-        organizationId: input.organizationId,
-        userId,
-        role: "admin",
-      });
+      await auth.adminUpdateMemberRole({ organizationId, userId, role: "admin" });
       const previous = existingRole;
       undo = () =>
         auth.adminUpdateMemberRole({
-          organizationId: input.organizationId,
+          organizationId,
           userId,
           role: previous as "admin" | "member" | "owner",
         });
     }
-    const created = await createStandingJoinCode(auth, input);
-    return { code: created.code };
+    return { ok: true, value: await task() };
   } catch (error) {
-    return { code: null, cause: error };
+    return { ok: false, cause: error };
   } finally {
     if (undo) {
       const revert = undo;
@@ -120,7 +120,7 @@ async function mintAsPlatformAdmin(
         revert().catch((error: unknown) =>
           Effect.runPromise(
             Effect.logWarning("[JoinCode] could not undo the temporary platform admin role", {
-              organizationId: input.organizationId,
+              organizationId,
               cause: error instanceof Error ? error.message : String(error),
             }),
           ),
@@ -128,6 +128,20 @@ async function mintAsPlatformAdmin(
       );
     }
   }
+}
+
+async function mintAsPlatformAdmin(
+  auth: AuthClient,
+  input: StandingJoinTarget,
+  denial: unknown,
+): Promise<MintResult> {
+  const elevated = await asPlatformAdmin(
+    auth,
+    input.organizationId,
+    () => createStandingJoinCode(auth, input),
+    denial,
+  );
+  return elevated.ok ? { code: elevated.value.code } : { code: null, cause: elevated.cause };
 }
 
 async function mintJoinCode(clients: AuthClient[], input: StandingJoinTarget): Promise<MintResult> {

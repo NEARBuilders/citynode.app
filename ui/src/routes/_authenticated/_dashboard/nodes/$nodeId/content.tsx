@@ -9,7 +9,7 @@ import { EventsEditor } from "@/components/discovery/events-editor";
 import { discoveryProfileQueryOptions } from "@/components/discovery/profile-editor";
 import { resolveAppLocale, translateAppMessage } from "@/i18n/runtime";
 import { isPlatformNode } from "@/lib/node-kind";
-import { isOnboardingOrganizer } from "@/lib/onboarding-codes";
+import { communityRunsStations, isOnboardingOrganizer } from "@/lib/onboarding-codes";
 import { pageTitle } from "@/lib/page-title";
 import { nodeByIdQueryOptions } from "@/lib/queries/nodes";
 import { tenantByIdQueryOptions } from "@/lib/queries/tenants";
@@ -128,6 +128,7 @@ function CommunityContent() {
   const canManage = auth.isAdmin || managesTenant;
   const canOnboard =
     tenant.data?.orgId === auth.activeOrganizationId && isOnboardingOrganizer(authContext.data);
+  const stationsOpen = communityRunsStations(tenant.data);
 
   return (
     <PageContainer variant="wide">
@@ -139,7 +140,11 @@ function CommunityContent() {
         testIds={{ onboarding: "content-tab-onboarding" }}
       />
       {tab === "onboarding" ? (
-        <EventOnboardingPanel nodeId={nodeId} organizationId={auth.activeOrganizationId} />
+        <EventOnboardingPanel
+          nodeId={nodeId}
+          organizationId={auth.activeOrganizationId}
+          stationsOpen={stationsOpen}
+        />
       ) : tab === "bulletin" ? (
         <BulletinEditor nodeId={nodeId} />
       ) : (
@@ -148,6 +153,7 @@ function CommunityContent() {
           showMapStatus={!isPlatformNode(node)}
           canManage={canManage}
           canOnboard={canOnboard}
+          stationsOpen={stationsOpen}
         />
       )}
     </PageContainer>

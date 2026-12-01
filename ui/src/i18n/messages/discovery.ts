@@ -844,6 +844,12 @@ export const discoveryMessages = createMessageCatalogs(["en", "es", "fr", "zh"],
     "Fermer cette station ?",
     "关闭此站点？",
   ],
+  "station.communityPaused": [
+    "This community isn't taking new members right now, so it can't run check-in stations.",
+    "Esta comunidad no acepta nuevos miembros por ahora, así que no puede abrir estaciones de registro.",
+    "Cette communauté n'accepte pas de nouveaux membres pour le moment : elle ne peut pas ouvrir de station d'accueil.",
+    "该社区目前不接受新成员，因此无法开启签到站点。",
+  ],
   "station.daysHours": [
     "{days}d {hours}h",
     "{days} d {hours} h",

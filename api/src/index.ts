@@ -24,6 +24,8 @@ import {
   repairCommunityJoinForAdmin,
   scheduleCommunityJoinCodeBackfill,
 } from "./lib/community-join-code";
+import { communityTakesNewMembers } from "./lib/community-joinable";
+import { closeCommunityStations } from "./lib/community-stations";
 import { ContextSchema } from "./lib/context";
 import { MEMBER_PAGE_SIZE } from "./lib/member-pages";
 import {
@@ -632,6 +634,30 @@ export default createPlugin.withPlugins<PluginsClient>()({
         }),
       ];
     };
+
+    const closeStationsOf = (
+      tenant: TenantRecord,
+      context: Parameters<typeof communityJoinCodeClients>[0],
+    ) =>
+      Effect.gen(function* () {
+        const organizationId = tenant.orgId;
+        if (!organizationId) return;
+        const services = yield* ApiServices;
+        const community = (yield* services.discovery.organizationEvents([organizationId])).get(
+          organizationId,
+        );
+        const eventIds = (community?.events ?? []).map((event) => event.id);
+        const closed = yield* Effect.promise(() =>
+          closeCommunityStations(communityJoinCodeClients(context), organizationId, eventIds),
+        );
+        if (closed === null) {
+          yield* Effect.logWarning("[API] Could not close the check-in stations of a community", {
+            tenantId: tenant.id,
+            organizationId,
+            status: tenant.status,
+          });
+        }
+      });
 
     type MemberAuthClient = Effect.Success<ReturnType<typeof memberAuthClient>>;
 
@@ -1347,6 +1373,15 @@ export default createPlugin.withPlugins<PluginsClient>()({
             }),
           );
         }
+        const tenant = yield* services.tenants.resolveTenantByOrgId(organizationId);
+        if (!communityTakesNewMembers(tenant)) {
+          return yield* Effect.fail(
+            errors.CONFLICT({
+              message: "This community isn't taking new members right now",
+              data: { resource: "community" },
+            }),
+          );
+        }
         const authPlugin = plugins.auth;
         if (!authPlugin) {
           return yield* Effect.fail(
@@ -1359,7 +1394,7 @@ export default createPlugin.withPlugins<PluginsClient>()({
         const expiresAt = input.expiresAt
           ? DateTime.toDateUtc(DateTime.makeUnsafe(input.expiresAt))
           : DateTime.toDateUtc(DateTime.makeUnsafe(Date.parse(endsAt) + ONBOARDING_GRACE_MS));
-        return yield* Effect.tryPromise<
+        const created = yield* Effect.tryPromise<
           z.infer<typeof EventOnboardingCodeSchema>,
           ORPCError<string, unknown>
         >({
@@ -1380,6 +1415,23 @@ export default createPlugin.withPlugins<PluginsClient>()({
                   message: "Could not create the onboarding code",
                 }),
         });
+        const tenantNow = yield* services.tenants.resolveTenantByOrgId(organizationId);
+        if (tenantNow && !communityTakesNewMembers(tenantNow)) {
+          const revoked = yield* Effect.promise(() =>
+            auth.revokeOnboardingCode({ codeId: created.id, organizationId }).then(
+              () => true,
+              () => false,
+            ),
+          );
+          if (!revoked) yield* closeStationsOf(tenantNow, context);
+          return yield* Effect.fail(
+            errors.CONFLICT({
+              message: "This community isn't taking new members right now",
+              data: { resource: "community" },
+            }),
+          );
+        }
+        return created;
       }),
       listDiscovery: builder.listDiscovery.effect(function* ({ input, context }) {
         const services = yield* ApiServices;
@@ -2481,6 +2533,7 @@ export default createPlugin.withPlugins<PluginsClient>()({
               }),
             );
           }
+          yield* closeStationsOf(result, context);
           return result;
         }),
 
@@ -2499,6 +2552,7 @@ export default createPlugin.withPlugins<PluginsClient>()({
               }),
             );
           }
+          yield* closeStationsOf(result, context);
           return result;
         }),
 
@@ -2854,6 +2908,12 @@ export default createPlugin.withPlugins<PluginsClient>()({
                 data: { resource: "node", resourceId: input.nodeId },
               }),
             );
+          }
+          const tenant = node.tenantId
+            ? yield* services.tenants.resolveTenantById(node.tenantId)
+            : null;
+          if (tenant && !communityTakesNewMembers(tenant)) {
+            yield* closeStationsOf(tenant, context);
           }
           return { success: true as const };
         }),

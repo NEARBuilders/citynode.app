@@ -81,8 +81,15 @@ vi.mock("@tanstack/react-router", () => ({
     );
   },
   redirect: (options: unknown) => ({ redirect: options }),
-  useLocation: ({ select }: { select: (location: { hash: string }) => string }) =>
-    select({ hash: harness.hash }),
+  useLocation: ({
+    select,
+  }: {
+    select?: (location: { hash: string; href: string }) => string;
+  } = {}) => {
+    const location = { hash: harness.hash, href: "/dashboard/node" };
+    return select ? select(location) : location;
+  },
+  useNavigate: () => vi.fn(),
 }));
 
 vi.mock("@/app", () => ({
@@ -268,7 +275,7 @@ function renderOverview({
   inFinanceTeam?: boolean;
   canOrganize?: boolean;
   network?: "mainnet" | "testnet";
-  tenantStatus?: "active";
+  tenantStatus?: "active" | "suspended" | "pending_deletion";
   selectedNode?: Record<string, unknown>;
 }) {
   harness.nearAccount = nearAccount;
@@ -1146,6 +1153,36 @@ describe("node overview member layout", () => {
       "dashboard-node.teams",
       "node-validators",
     ]);
+  });
+});
+
+describe("node overview stations", () => {
+  const renderStations = (tenantStatus: "active" | "suspended" | "pending_deletion") => {
+    stubChain();
+    harness.activities = async () => [upcomingEvent];
+    renderOverview({
+      nearAccount: "owner.near",
+      canManage: true,
+      canOrganize: true,
+      tenantStatus,
+    });
+  };
+
+  it("offers the station tile and an Open station button per event while the community is active", async () => {
+    renderStations("active");
+    expect(await screen.findByTestId("dashboard-node.action-qr")).toBeTruthy();
+    expect(await screen.findByTestId("dashboard-node.open-station-event-launch")).toBeTruthy();
+  });
+
+  it.each([
+    "suspended",
+    "pending_deletion",
+  ] as const)("hides the station tile and Open station buttons while the community is %s", async (status) => {
+    renderStations(status);
+    await screen.findByTestId("dashboard-node.owner-actions");
+    await screen.findByText("Launch Night");
+    expect(screen.queryByTestId("dashboard-node.action-qr")).toBeNull();
+    expect(screen.queryByTestId("dashboard-node.open-station-event-launch")).toBeNull();
   });
 });
 

@@ -14,6 +14,10 @@ export function onboardingCodeState(
   return "active";
 }
 
+export function communityRunsStations(tenant: { status?: string } | null | undefined): boolean {
+  return !tenant?.status || tenant.status === "active";
+}
+
 export function isOnboardingOrganizer(context: AuthRequestContext | null | undefined): boolean {
   const role = context?.organization?.member?.role;
   if (!role) return false;

@@ -59,10 +59,12 @@ export function ActivityEditor({
   nodeId,
   canPost = true,
   canOnboard = false,
+  stationsOpen = true,
 }: {
   nodeId: string;
   canPost?: boolean;
   canOnboard?: boolean;
+  stationsOpen?: boolean;
 }) {
   const translate = useAppTranslation();
   const { locale } = useAppLocale();
@@ -72,6 +74,7 @@ export function ActivityEditor({
   const visibilityContext = useVisibilityContext(nodeId);
   const { now } = visibilityContext;
   const canReport = canPost || canOnboard;
+  const canStartStation = canOnboard && stationsOpen;
   const reportStatuses = useQuery({
     ...eventReportStatusesQueryOptions(api, nodeId),
     enabled: canReport,
@@ -167,7 +170,7 @@ export function ActivityEditor({
           {translate(reported.has(a.id) ? "events.editReport" : "events.submitReport")}
         </Button>
       )}
-      {canOnboard && a.ownerNodeId && a.kind === "event" && a.status !== "cancelled" && (
+      {canStartStation && a.ownerNodeId && a.kind === "event" && a.status !== "cancelled" && (
         <DropdownMenu>
           <DropdownMenuTrigger
             render={

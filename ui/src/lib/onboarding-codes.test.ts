@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { AuthRequestContext } from "@/lib/auth";
-import { isOnboardingOrganizer, onboardingCodeState } from "./onboarding-codes";
+import {
+  communityRunsStations,
+  isOnboardingOrganizer,
+  onboardingCodeState,
+} from "./onboarding-codes";
 
 function contextFor({
   userRole = "user",
@@ -80,5 +84,19 @@ describe("onboardingCodeState", () => {
   it("expires a dated code once its time passes", () => {
     expect(onboardingCodeState(code(), now)).toBe("active");
     expect(onboardingCodeState(code(), now + 2 * hour)).toBe("expired");
+  });
+});
+
+describe("communityRunsStations", () => {
+  it("runs stations for an active community or one without a tenant", () => {
+    expect(communityRunsStations({ status: "active" })).toBe(true);
+    expect(communityRunsStations(null)).toBe(true);
+    expect(communityRunsStations(undefined)).toBe(true);
+  });
+
+  it("stops stations while a community is suspended, pending or being deleted", () => {
+    expect(communityRunsStations({ status: "suspended" })).toBe(false);
+    expect(communityRunsStations({ status: "pending" })).toBe(false);
+    expect(communityRunsStations({ status: "pending_deletion" })).toBe(false);
   });
 });
