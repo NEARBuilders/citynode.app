@@ -57,6 +57,7 @@ export interface NodeListFilter {
   kind?: NodeKind;
   parentId?: string | null;
   tenantId?: string;
+  orgId?: string;
   includePlatform?: boolean;
 }
 
@@ -475,6 +476,9 @@ export const NodesLive = Layer.effect(
         }
         if (filter?.tenantId !== undefined) {
           conditions.push(eq(nodesTable.tenantId, filter.tenantId));
+        }
+        if (filter?.orgId !== undefined) {
+          conditions.push(eq(nodesTable.orgId, filter.orgId));
         }
         if (filter?.parentId !== undefined) {
           conditions.push(nodeParentIs(filter.parentId));
