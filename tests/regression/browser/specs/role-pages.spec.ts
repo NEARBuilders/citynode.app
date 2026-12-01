@@ -30,12 +30,13 @@ test.describe("each role sees only its actions on the community page and Home", 
     seed = await seedDemoCommunities();
   });
 
-  test("a signed-out visitor gets the join hint and no admin or setup actions", async ({
+  test("a signed-out visitor can join and gets no admin or setup actions", async ({
     page,
   }) => {
     const pageErrors = collectErrors(page);
     await openCommunity(page, null);
-    await expect(page.getByTestId("node-page.join-at-event")).toBeVisible();
+    await expect(page.getByTestId("node-page.join")).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId("node-page.join-at-event")).toHaveCount(0);
     await expect(page.getByTestId("node-page.open-community")).toHaveCount(0);
     await expect(page.getByTestId("node-page.open-events")).toHaveCount(0);
     await expect(page.getByTestId("node-page.open-setup")).toHaveCount(0);
@@ -44,12 +45,13 @@ test.describe("each role sees only its actions on the community page and Home", 
     expectNoHydrationFailure(pageErrors);
   });
 
-  test("a signed-in visitor who is not a member still only sees the join hint", async ({
+  test("a signed-in visitor who is not a member can only join", async ({
     page,
   }) => {
     const pageErrors = collectErrors(page);
     await openCommunity(page, "noCommunity");
-    await expect(page.getByTestId("node-page.join-at-event")).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId("node-page.join")).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId("node-page.join-at-event")).toHaveCount(0);
     await expect(page.getByTestId("node-page.open-admin")).toHaveCount(0);
     await expect(page.getByTestId("node-page.open-setup")).toHaveCount(0);
     expectNoHydrationFailure(pageErrors);
