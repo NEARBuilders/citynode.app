@@ -1,4 +1,5 @@
 import type { ApiClient } from "@/app";
+import type { AppMessageId } from "@/i18n/catalogs";
 
 export type AdminOrganization = Awaited<
   ReturnType<ApiClient["getAdminOrganizations"]>
@@ -34,4 +35,15 @@ export function filterOrganizations(
         Number(isUnusedOrganization(b)) - Number(isUnusedOrganization(a)) ||
         a.name.localeCompare(b.name),
     );
+}
+
+export function organizationActionErrorMessage(
+  action: "delete" | "remove",
+  error: unknown,
+): AppMessageId | null {
+  if (!error || typeof error !== "object") return null;
+  const code = Reflect.get(error, "code");
+  if (action === "remove" && code === "BAD_REQUEST") return "admin.orgs.onlyOwnerError";
+  if (action === "delete" && code === "CONFLICT") return "admin.orgs.inUseError";
+  return null;
 }

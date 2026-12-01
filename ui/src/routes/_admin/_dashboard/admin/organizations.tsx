@@ -42,6 +42,7 @@ import {
   filterOrganizations,
   isUnusedOrganization,
   type OrganizationsFilter,
+  organizationActionErrorMessage,
   parseOrganizationsFilter,
 } from "./-admin-organizations";
 import { ListSkeleton, LoadError } from "./-admin-ui";
@@ -92,7 +93,10 @@ function AdminOrganizations() {
       setDeleting(null);
       toast.success(translate("admin.orgs.deleted"));
     },
-    onError: (error: Error) => toast.error(appErrorMessage(error, translate)),
+    onError: (error: Error) => {
+      const messageId = organizationActionErrorMessage("delete", error);
+      toast.error(messageId ? translate(messageId) : appErrorMessage(error, translate));
+    },
   });
 
   return (
@@ -253,7 +257,10 @@ function MembershipLookup() {
       setRemoving(null);
       toast.success(translate("admin.orgs.removed"));
     },
-    onError: (error: Error) => toast.error(appErrorMessage(error, translate)),
+    onError: (error: Error) => {
+      const messageId = organizationActionErrorMessage("remove", error);
+      toast.error(messageId ? translate(messageId) : appErrorMessage(error, translate));
+    },
   });
   const submit = (event: FormEvent) => {
     event.preventDefault();

@@ -3,6 +3,7 @@ import {
   type AdminOrganization,
   filterOrganizations,
   isUnusedOrganization,
+  organizationActionErrorMessage,
   parseOrganizationsFilter,
 } from "./-admin-organizations";
 
@@ -65,5 +66,25 @@ describe("admin organizations", () => {
     expect(parseOrganizationsFilter("unused")).toBe("unused");
     expect(parseOrganizationsFilter("all")).toBeUndefined();
     expect(parseOrganizationsFilter(undefined)).toBeUndefined();
+  });
+});
+
+describe("organizationActionErrorMessage", () => {
+  it("names the only-owner refusal when removing a member", () => {
+    expect(organizationActionErrorMessage("remove", { code: "BAD_REQUEST", status: 400 })).toBe(
+      "admin.orgs.onlyOwnerError",
+    );
+  });
+
+  it("names the in-use refusal when deleting an organization", () => {
+    expect(organizationActionErrorMessage("delete", { code: "CONFLICT", status: 409 })).toBe(
+      "admin.orgs.inUseError",
+    );
+  });
+
+  it("leaves other errors to the shared messages", () => {
+    expect(organizationActionErrorMessage("remove", { code: "CONFLICT" })).toBeNull();
+    expect(organizationActionErrorMessage("delete", { code: "BAD_REQUEST" })).toBeNull();
+    expect(organizationActionErrorMessage("delete", new Error("boom"))).toBeNull();
   });
 });

@@ -2502,4 +2502,16 @@ export const administrationMessages = createMessageCatalogs(["en", "es", "fr", "
     "Adhésion retirée",
     "已移除成员关系",
   ],
+  "admin.orgs.onlyOwnerError": [
+    "This person is the only owner, so they can't be removed. Delete the organization instead.",
+    "Esta persona es la única propietaria, así que no se puede quitar. Elimina la organización.",
+    "Cette personne est la seule propriétaire et ne peut pas être retirée. Supprimez plutôt l'organisation.",
+    "此人是唯一的所有者，无法移除。请改为删除该组织。",
+  ],
+  "admin.orgs.inUseError": [
+    "Something still uses this organization (a community, site, the platform or a person's own account), so it can't be deleted.",
+    "Algo todavía usa esta organización (una comunidad, un sitio, la plataforma o la cuenta de una persona), así que no se puede eliminar.",
+    "Cette organisation est encore utilisée (par une communauté, un site, la plateforme ou le compte d'une personne), elle ne peut donc pas être supprimée.",
+    "此组织仍在使用中（被社区、站点、平台或某人的个人账户使用），因此无法删除。",
+  ],
 });
