@@ -1,4 +1,4 @@
-import { isArchivedCommunityTenantAccountId } from "../services/nodes";
+import { isCommunityPlaceholderTenant } from "../services/nodes";
 import { isPlatformOrganization } from "./platform-stations";
 
 export interface OrganizationCommunityLink {
@@ -35,6 +35,7 @@ export function organizationLinks(
     orgId: string | null;
     accountId: string;
     status: string;
+    ownerKind: string;
     deletedAt: string | null;
   }>,
 ): Map<string, OrganizationLink> {
@@ -56,7 +57,7 @@ export function organizationLinks(
   );
   for (const tenant of liveFirst) {
     if (!tenant.orgId) continue;
-    if (tenant.deletedAt && isArchivedCommunityTenantAccountId(tenant.accountId)) continue;
+    if (tenant.status === "pending_deletion" && isCommunityPlaceholderTenant(tenant)) continue;
     const link = linkOf(tenant.orgId);
     link.site ??= { id: tenant.id, accountId: tenant.accountId, status: tenant.status };
   }

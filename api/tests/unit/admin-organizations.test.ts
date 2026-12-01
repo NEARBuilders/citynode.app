@@ -6,6 +6,7 @@ const tenant = (id: string, status: string, deletedAt: string | null) => ({
   orgId: "org-1",
   accountId: `${id}.near`,
   status,
+  ownerKind: "user",
   deletedAt,
 });
 
@@ -37,11 +38,25 @@ describe("archived community sites", () => {
           orgId: "org-1",
           accountId: "archived-t1.v1.citynode.near",
           status: "pending_deletion",
+          ownerKind: "platform",
           deletedAt: "2026-11-01T00:00:00Z",
         },
       ],
     );
     expect(links.get("org-1")?.site ?? null).toBeNull();
+  });
+
+  it("still counts a user's site with a reserved-looking name", () => {
+    const links = organizationLinks(
+      [],
+      [
+        {
+          ...tenant("t2", "pending_deletion", "2026-11-01T00:00:00Z"),
+          accountId: "archived-t2.v1.citynode.near",
+        },
+      ],
+    );
+    expect(links.get("org-1")?.site).toMatchObject({ id: "t2" });
   });
 });
 

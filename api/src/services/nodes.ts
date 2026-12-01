@@ -312,11 +312,6 @@ export function archivedCommunityTenantAccountId(tenantId: string): string {
   return `archived-${tenantId}.${COMMUNITY_TENANT_ACCOUNT_SUFFIX}`;
 }
 
-export function isArchivedCommunityTenantAccountId(accountId: string): boolean {
-  const normalized = accountId.toLowerCase();
-  return normalized.startsWith("archived-") && isReservedCommunityAccountId(normalized);
-}
-
 export function isReservedCommunityAccountId(accountId: string): boolean {
   return accountId.toLowerCase().endsWith(`.${COMMUNITY_TENANT_ACCOUNT_SUFFIX}`);
 }
