@@ -433,6 +433,10 @@ export function buildDemoPlan(today: Date): DemoPlan {
   };
 }
 
+function standingJoinCode(key: string): string {
+  return `demo-join-${key}`;
+}
+
 async function openSqlClient(url: string): Promise<SqlClient> {
   if (url.startsWith("pglite:")) {
     const { PGlite } = await import("@electric-sql/pglite");
@@ -625,6 +629,33 @@ async function seedAuth(client: SqlClient, plan: DemoPlan, secret: string) {
         });
       }
     }
+    const joinCode = standingJoinCode(community.key);
+    const activatedAt = daysAgo(plan.today, community.def.activatedDaysAgo);
+    await insert(client, "team", {
+      id: `demo-team-${community.key}-join`,
+      name: `Join ${community.def.nodeName}`,
+      organization_id: community.organizationId,
+      metadata: null,
+      event_id: `join:${community.def.slug}`,
+      member_count: 0,
+      created_at: activatedAt,
+      updated_at: activatedAt,
+    });
+    await insert(client, "onboarding_code", {
+      id: joinCode,
+      code_hash: createHash("sha256").update(joinCode).digest("hex"),
+      organization_id: community.organizationId,
+      event_id: `join:${community.def.slug}`,
+      event_name: `Join ${community.def.nodeName}`,
+      team_id: `demo-team-${community.key}-join`,
+      role: "member",
+      max_uses: 500,
+      used_count: 0,
+      expires_at: new Date(activatedAt.getTime() + 10 * 365 * DAY),
+      created_by: community.ownerUserId,
+      created_at: activatedAt,
+      updated_at: activatedAt,
+    });
   }
 }
 
@@ -688,7 +719,11 @@ async function seedApi(client: SqlClient, plan: DemoPlan) {
       org_id: community.organizationId,
       activated_at: activatedAt,
       activated_by: community.ownerUserId,
-      metadata: { kind: "city", ...(def.bulletin ? { bulletin: def.bulletin } : {}) },
+      metadata: {
+        kind: "city",
+        joinCodeId: standingJoinCode(community.key),
+        ...(def.bulletin ? { bulletin: def.bulletin } : {}),
+      },
       created_at: createdAt,
       updated_at: activatedAt,
     });
