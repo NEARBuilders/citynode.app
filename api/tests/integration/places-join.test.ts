@@ -908,6 +908,108 @@ describe("places activation + join flow", () => {
     }
   });
 
+  it("lets a platform admin repair a community whose node predates the org link", async () => {
+    try {
+      await ensurePlace("mali", "Mali");
+      const activator = await getPluginClient(authedContext("mali-activator"), {
+        auth: authStubFor(authedContext("mali-activator")),
+      } as never);
+      const mali = await activator.activateCommunity({ place: "mali" });
+      organizerOnly.add(mali.organizationId);
+      await forgetJoinCode("mali");
+      await testingDb()
+        .update(nodesTable)
+        .set({ orgId: null })
+        .where(eq(nodesTable.id, mali.nodeId));
+
+      const anonymous = await getPluginClient();
+      const admin = await getPluginClient(authedContext("repair-admin", "admin"), {
+        auth: authStubFor(authedContext("repair-admin", "admin")),
+      } as never);
+      await admin.getNode({ nodeId: mali.nodeId });
+      await expect(anonymous.getCommunityJoinState({ nodeId: mali.nodeId })).resolves.toEqual({
+        joinable: false,
+        member: false,
+      });
+      const before = await admin.listCommunityJoinCodes();
+      expect(before.communities.find((row) => row.nodeId === mali.nodeId)).toEqual({
+        nodeId: mali.nodeId,
+        hasJoinCode: false,
+      });
+
+      const repaired = await admin.repairCommunityJoin({ nodeId: mali.nodeId });
+      expect(repaired).toMatchObject({ nodeId: mali.nodeId, orgId: mali.organizationId });
+      expect(repaired.joinCodeId.length).toBeGreaterThan(0);
+      expect(await storedJoinCode(mali.nodeId)).toBe(repaired.joinCodeId);
+      const [row] = await testingDb()
+        .select({ orgId: nodesTable.orgId })
+        .from(nodesTable)
+        .where(eq(nodesTable.id, mali.nodeId));
+      expect(row?.orgId).toBe(mali.organizationId);
+      expect(membersByOrg.get(mali.organizationId)?.has("repair-admin")).toBeFalsy();
+
+      await expect(anonymous.getCommunityJoinState({ nodeId: mali.nodeId })).resolves.toEqual({
+        joinable: true,
+        member: false,
+      });
+      const after = await admin.listCommunityJoinCodes();
+      expect(after.communities.find((row) => row.nodeId === mali.nodeId)?.hasJoinCode).toBe(true);
+      await expect(admin.repairCommunityJoin({ nodeId: mali.nodeId })).resolves.toEqual(repaired);
+    } finally {
+      organizerOnly.delete("org-mali");
+    }
+  });
+
+  it("explains why a community with no organization can't be repaired", async () => {
+    const gabon = await ensurePlace("gabon", "Gabon");
+    const [orphan] = await testingDb()
+      .insert(nodesTable)
+      .values({ placeId: gabon, metadata: { kind: "country" } })
+      .onConflictDoNothing()
+      .returning({ id: nodesTable.id });
+    const admin = await getPluginClient(authedContext("repair-admin", "admin"), {
+      auth: authStubFor(authedContext("repair-admin", "admin")),
+    } as never);
+    await expect(admin.repairCommunityJoin({ nodeId: orphan!.id })).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringMatching(/no organization/i),
+    });
+    await expect(
+      admin.repairCommunityJoin({ nodeId: "00000000-0000-4000-8000-000000000000" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("surfaces the real error when the join code can't be minted", async () => {
+    await ensurePlace("niger", "Niger");
+    const activator = await getPluginClient(authedContext("niger-activator"), {
+      auth: authStubFor(authedContext("niger-activator")),
+    } as never);
+    const niger = await activator.activateCommunity({ place: "niger" });
+    await forgetJoinCode("niger");
+    const admin = await getPluginClient(authedContext("repair-admin", "admin"), {
+      auth: authStubFor(authedContext("repair-admin", "admin")),
+    } as never);
+    failNextCodeCreation = true;
+    try {
+      await expect(admin.repairCommunityJoin({ nodeId: niger.nodeId })).rejects.toMatchObject({
+        message: expect.stringContaining("code creation failed"),
+      });
+    } finally {
+      failNextCodeCreation = false;
+    }
+    expect(await storedJoinCode(niger.nodeId)).toBeUndefined();
+  });
+
+  it("keeps the join-code repair to platform admins", async () => {
+    const member = await getPluginClient(authedContext("plain-user"), {
+      auth: authStubFor(authedContext("plain-user")),
+    } as never);
+    await expect(member.listCommunityJoinCodes()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      member.repairCommunityJoin({ nodeId: "00000000-0000-4000-8000-000000000000" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
   it("rejects unknown places", async () => {
     const caller = await getPluginClient(authedContext("activator-3"), {
       auth: authStubFor(authedContext("activator-3")),
