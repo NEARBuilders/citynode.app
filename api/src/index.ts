@@ -9,12 +9,7 @@ import { contract, type EventOnboardingCodeSchema } from "./contract";
 import { DatabaseLive } from "./db/layer";
 import { activateCommunity } from "./lib/activate-community";
 import type { AuthPluginContext as AuthContext } from "./lib/auth-types.gen";
-import {
-  type AuthClient,
-  ensureCommunityJoinCode,
-  repairCommunityJoinForAdmin,
-  scheduleCommunityJoinCodeBackfill,
-} from "./lib/community-join-code";
+import { type AuthClient, communityJoinCode } from "./lib/community-join-code";
 import { ContextSchema } from "./lib/context";
 import { MEMBER_PAGE_SIZE } from "./lib/member-pages";
 import {
@@ -605,23 +600,20 @@ export default createPlugin.withPlugins<PluginsClient>()({
         });
       });
 
-    const communityJoinCodeClients = (context: {
+    const sessionAuthClient = (context: {
       reqHeaders?: ConstructorParameters<typeof Headers>[0];
-      userId?: string | null;
+      userId: string;
       user?: AuthContext["user"];
       session?: AuthContext["session"];
-    }): AuthClient[] => {
+    }): AuthClient | null => {
       const authPlugin = plugins.auth;
-      const userId = context.userId ?? context.user?.id;
-      if (!authPlugin || !userId) return [];
-      return [
-        authPlugin.client({
-          reqHeaders: Object.fromEntries(new Headers(context.reqHeaders).entries()),
-          userId,
-          user: context.user,
-          session: context.session,
-        }),
-      ];
+      if (!authPlugin) return null;
+      return authPlugin.client({
+        reqHeaders: Object.fromEntries(new Headers(context.reqHeaders).entries()),
+        userId: context.userId,
+        user: context.user,
+        session: context.session,
+      });
     };
 
     type MemberAuthClient = Effect.Success<ReturnType<typeof memberAuthClient>>;
@@ -1276,23 +1268,12 @@ export default createPlugin.withPlugins<PluginsClient>()({
                 }),
         });
       }),
-      listDiscovery: builder.listDiscovery.effect(function* ({ input, context }) {
+      listDiscovery: builder.listDiscovery.effect(function* ({ input }) {
         const services = yield* ApiServices;
-        scheduleCommunityJoinCodeBackfill(services.nodes, communityJoinCodeClients(context), {
-          platformAdmin: context.user?.role === "admin",
-        });
         return yield* services.discovery.directory(input);
       }),
-      getDiscoveryNode: builder.getDiscoveryNode.effect(function* ({ input, context }) {
+      getDiscoveryNode: builder.getDiscoveryNode.effect(function* ({ input }) {
         const services = yield* ApiServices;
-        const node = yield* services.nodes.getById(input.nodeId);
-        if (node) {
-          yield* Effect.promise(() =>
-            ensureCommunityJoinCode(services.nodes, communityJoinCodeClients(context), node).catch(
-              () => null,
-            ),
-          );
-        }
         return yield* services.discovery.get(input.nodeId);
       }),
       getCommunityBuilders: builder.getCommunityBuilders.effect(function* ({ input }) {
@@ -1695,27 +1676,6 @@ export default createPlugin.withPlugins<PluginsClient>()({
               node.placeId ? [{ nodeId: node.id, hasJoinCode: hasJoinCode(node.metadata) }] : [],
             ),
           };
-        }),
-
-      repairCommunityJoin: builder.repairCommunityJoin
-        .use(requireAuth)
-        .use(requireAdmin)
-        .effect(function* ({ input, context }) {
-          const services = yield* ApiServices;
-          return yield* Effect.tryPromise({
-            try: () =>
-              repairCommunityJoinForAdmin(
-                services.nodes,
-                communityJoinCodeClients(context),
-                input.nodeId,
-              ),
-            catch: (error) =>
-              error instanceof ORPCError
-                ? error
-                : new ORPCError("INTERNAL_SERVER_ERROR", {
-                    message: `Could not repair the join code: ${error instanceof Error ? error.message : String(error)}`,
-                  }),
-          });
         }),
 
       getPlatformAttendance: builder.getPlatformAttendance
@@ -2561,9 +2521,6 @@ export default createPlugin.withPlugins<PluginsClient>()({
 
       listNodes: builder.listNodes.effect(function* ({ input, context }) {
         const services = yield* ApiServices;
-        scheduleCommunityJoinCodeBackfill(services.nodes, communityJoinCodeClients(context), {
-          platformAdmin: context.user?.role === "admin",
-        });
         const nodes = yield* services.nodes.list({
           includePlatform:
             context.user?.role === "admin" &&
@@ -2593,14 +2550,7 @@ export default createPlugin.withPlugins<PluginsClient>()({
       getNode: builder.getNode.effect(function* ({ input, context }) {
         const services = yield* ApiServices;
         const node = yield* services.nodes.getById(input.nodeId);
-        if (!node) return null;
-        yield* Effect.promise(() =>
-          ensureCommunityJoinCode(services.nodes, communityJoinCodeClients(context), node).catch(
-            () => null,
-          ),
-        );
-        const refreshed = yield* services.nodes.getById(input.nodeId);
-        return refreshed && (yield* presentNode(services, context, refreshed));
+        return node && (yield* presentNode(services, context, node));
       }),
 
       updateNode: builder.updateNode
@@ -2788,23 +2738,12 @@ export default createPlugin.withPlugins<PluginsClient>()({
           userId,
           user: context.user,
         });
-        const repairClients = communityJoinCodeClients({
-          reqHeaders: context.reqHeaders,
-          userId,
-          user: context.user,
-          session: context.session,
-        });
         return yield* Effect.tryPromise({
           try: () =>
-            activateCommunity(
-              { places: services.places, nodes: services.nodes },
-              auth,
-              {
-                place: input.place,
-                userId,
-              },
-              repairClients,
-            ),
+            activateCommunity({ places: services.places, nodes: services.nodes }, auth, {
+              place: input.place,
+              userId,
+            }),
           catch: (error) =>
             error instanceof ORPCError
               ? error
@@ -2835,20 +2774,7 @@ export default createPlugin.withPlugins<PluginsClient>()({
             new ORPCError("UNAUTHORIZED", { message: "Authentication required" }),
           );
         }
-        const repairContext = {
-          reqHeaders: context.reqHeaders,
-          userId,
-          user: context.user,
-          session: context.session,
-        };
-        const joinCodeId = yield* Effect.tryPromise({
-          try: () =>
-            ensureCommunityJoinCode(services.nodes, communityJoinCodeClients(repairContext), node),
-          catch: (cause) =>
-            new ORPCError("INTERNAL_SERVER_ERROR", {
-              message: cause instanceof Error ? cause.message : "Could not prepare the join code",
-            }),
-        });
+        const joinCodeId = communityJoinCode(node);
         if (!joinCodeId) {
           return yield* Effect.fail(
             errors.CONFLICT({
@@ -2857,7 +2783,12 @@ export default createPlugin.withPlugins<PluginsClient>()({
             }),
           );
         }
-        const auth = communityJoinCodeClients(repairContext)[0];
+        const auth = sessionAuthClient({
+          reqHeaders: context.reqHeaders,
+          userId,
+          user: context.user,
+          session: context.session,
+        });
         if (!auth) {
           return yield* Effect.fail(
             new ORPCError("INTERNAL_SERVER_ERROR", { message: "The auth plugin is not available" }),
@@ -2910,11 +2841,7 @@ export default createPlugin.withPlugins<PluginsClient>()({
         const services = yield* ApiServices;
         const node = yield* services.nodes.getById(input.nodeId);
         if (!node) return { joinable: false, member: false };
-        const joinCode = yield* Effect.promise(() =>
-          ensureCommunityJoinCode(services.nodes, communityJoinCodeClients(context), node).catch(
-            () => null,
-          ),
-        );
+        const joinCode = communityJoinCode(node);
         const tenant = node.tenantId
           ? yield* services.tenants.resolveTenantById(node.tenantId)
           : null;

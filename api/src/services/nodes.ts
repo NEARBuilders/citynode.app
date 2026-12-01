@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import { and, eq, inArray, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { Context, DateTime, Effect, Layer } from "effect";
 import type { Database } from "../db/index";
 import { DatabaseTag } from "../db/layer";
@@ -90,9 +90,6 @@ export interface NodesService {
   listSummaries(filter?: NodeListFilter): NodeEffect<NodeListSummaryRecord[]>;
   getById(id: string): NodeEffect<NodeRecord | null>;
   getByPlace(placeId: string): NodeEffect<NodeRecord | null>;
-  listMissingJoinCodes(): NodeEffect<MissingJoinCode[]>;
-  attachJoinCodeIfMissing(id: string, joinCodeId: string): NodeEffect<boolean>;
-  linkOrgFromTenant(id: string): NodeEffect<NodeRecord | null>;
   activateForPlace(input: {
     placeId: string;
     orgId: string;
@@ -120,15 +117,6 @@ export interface NodesService {
 }
 
 export class NodesTag extends Context.Service<NodesTag, NodesService>()("api/Nodes") {}
-
-export interface MissingJoinCode {
-  id: string;
-  orgId: string;
-  slug: string;
-  name: string;
-  kind: string | null;
-  metadata: Record<string, unknown>;
-}
 
 export const nodesTestingDatabase: { current: Database | null } = { current: null };
 
@@ -536,73 +524,23 @@ export const NodesLive = Layer.effect(
         return (yield* readNodes(eq(nodesTable.placeId, placeId)))[0] ?? null;
       }),
 
-      listMissingJoinCodes: Effect.fn("NodesService.listMissingJoinCodes")(function* () {
-        const rows = yield* readNodes(
-          and(
-            isNotNull(nodesTable.orgId),
-            listedNode,
-            sql`coalesce(${nodesTable.metadata}->>'joinCodeId', '') = ''`,
-          ),
-        );
-        return rows.flatMap((node) =>
-          node.orgId
-            ? [
-                {
-                  id: node.id,
-                  orgId: node.orgId,
-                  slug: node.slug,
-                  name: node.name,
-                  kind: node.kind,
-                  metadata: node.metadata,
-                },
-              ]
-            : [],
-        );
-      }),
-
-      attachJoinCodeIfMissing: Effect.fn("NodesService.attachJoinCodeIfMissing")(
-        function* (id, joinCodeId) {
-          if (joinCodeId.length === 0) return false;
-          const updatedAt = yield* DateTime.nowAsDate;
-          const rows = yield* query(() =>
-            db
-              .update(nodesTable)
-              .set({
-                metadata: sql`${nodesTable.metadata} || jsonb_build_object('joinCodeId', ${joinCodeId}::text)`,
-                updatedAt,
-              })
-              .where(
-                and(
-                  eq(nodesTable.id, id),
-                  sql`coalesce(${nodesTable.metadata}->>'joinCodeId', '') = ''`,
-                ),
-              )
-              .returning({ id: nodesTable.id }),
-          );
-          return rows.length > 0;
-        },
-      ),
-
-      linkOrgFromTenant: Effect.fn("NodesService.linkOrgFromTenant")(function* (id) {
-        const updatedAt = yield* DateTime.nowAsDate;
-        yield* query(() =>
-          db
-            .update(nodesTable)
-            .set({ orgId: tenantsTable.orgId, updatedAt })
-            .from(tenantsTable)
-            .where(
-              and(
-                eq(nodesTable.id, id),
-                isNull(nodesTable.orgId),
-                eq(tenantsTable.id, nodesTable.tenantId),
-                isNotNull(tenantsTable.orgId),
-              ),
-            ),
-        );
-        return yield* readNode(id);
-      }),
-
       activateForPlace: Effect.fn("NodesService.activateForPlace")(function* (input) {
+        if (input.kind !== PLATFORM_NODE_KIND && (!input.orgId || !input.joinCodeId)) {
+          yield* Effect.logError(
+            "[JoinCode] refused to activate a community without its join link",
+            {
+              placeId: input.placeId,
+              hasOrg: !!input.orgId,
+              hasJoinCode: !!input.joinCodeId,
+            },
+          );
+          return yield* Effect.fail(
+            new ORPCError("INTERNAL_SERVER_ERROR", {
+              message: "A community needs an organization and a join code",
+              data: { placeId: input.placeId },
+            }),
+          );
+        }
         const outcome = yield* query(() =>
           db.transaction(async (tx) => {
             const [existing] = await tx

@@ -571,35 +571,50 @@ describe("NodesService", () => {
 });
 
 describe("join codes", () => {
-  it("fills a missing code once and keeps it when metadata is replaced", async () => {
+  it("refuses to activate a community without an organization or a join code", async () => {
     const layer = freshLayer();
     await runService(layer, ({ db, nodes }) =>
       Effect.gen(function* () {
         const chicago = yield* Effect.tryPromise(() => seedPlace(db, "chicago"));
-        const platformPlace = yield* Effect.tryPromise(() => seedPlace(db, "platform-place"));
-        const missing = yield* nodes.activateForPlace({
+        const withoutCode = yield* nodes
+          .activateForPlace({
+            placeId: chicago.id,
+            orgId: "org-chicago",
+            activatedBy: "user-1",
+            joinCodeId: "",
+            kind: "city",
+          })
+          .pipe(Effect.flip, Effect.orDie);
+        expect(withoutCode.message).toBe("A community needs an organization and a join code");
+        const withoutOrg = yield* nodes
+          .activateForPlace({
+            placeId: chicago.id,
+            orgId: "",
+            activatedBy: "user-1",
+            joinCodeId: "join-code-chicago",
+            kind: "city",
+          })
+          .pipe(Effect.flip, Effect.orDie);
+        expect(withoutOrg.message).toBe("A community needs an organization and a join code");
+        expect(yield* nodes.getByPlace(chicago.id)).toBeNull();
+      }),
+    );
+  });
+
+  it("keeps the join code when metadata is replaced", async () => {
+    const layer = freshLayer();
+    await runService(layer, ({ db, nodes }) =>
+      Effect.gen(function* () {
+        const chicago = yield* Effect.tryPromise(() => seedPlace(db, "chicago"));
+        const activated = yield* nodes.activateForPlace({
           placeId: chicago.id,
           orgId: "org-chicago",
           activatedBy: "user-1",
-          joinCodeId: "",
+          joinCodeId: "join-code-chicago",
           kind: "city",
         });
-        const platform = yield* nodes.activateForPlace({
-          placeId: platformPlace.id,
-          orgId: "org-platform",
-          activatedBy: "user-1",
-          joinCodeId: "",
-          kind: "platform",
-        });
 
-        expect((yield* nodes.listMissingJoinCodes()).map((node) => node.slug)).toEqual(["chicago"]);
-        expect(yield* nodes.attachJoinCodeIfMissing(missing.node.id, "")).toBe(false);
-        expect(yield* nodes.attachJoinCodeIfMissing(missing.node.id, "join-code-chicago")).toBe(
-          true,
-        );
-        expect(yield* nodes.attachJoinCodeIfMissing(missing.node.id, "second-code")).toBe(false);
-
-        const edited = yield* nodes.update(missing.node.id, {
+        const edited = yield* nodes.update(activated.node.id, {
           metadata: { bulletin: "hello", joinCodeId: "forged" },
         });
         expect(edited.metadata).toMatchObject({
@@ -608,8 +623,6 @@ describe("join codes", () => {
           kind: "city",
         });
 
-        const untouched = yield* nodes.getById(platform.node.id);
-        expect(untouched?.metadata.joinCodeId).toBe("");
         const forged = yield* nodes.spawn({ metadata: { joinCodeId: "forged", bulletin: "hi" } });
         expect(forged.metadata.joinCodeId).toBeUndefined();
         const replaced = yield* nodes.update(forged.id, {

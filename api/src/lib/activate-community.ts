@@ -2,11 +2,7 @@ import { ORPCError } from "@orpc/server";
 import { Effect } from "effect";
 import type { NodesService } from "../services/nodes";
 import type { PlacesService } from "../services/places";
-import {
-  type AuthClient,
-  createStandingJoinCode,
-  ensureCommunityJoinCode,
-} from "./community-join-code";
+import { type AuthClient, communityJoinCode, createStandingJoinCode } from "./community-join-code";
 
 export interface ActivateCommunityDeps {
   places: PlacesService;
@@ -26,7 +22,6 @@ export async function activateCommunity(
   deps: ActivateCommunityDeps,
   auth: AuthClient,
   input: { place: string; userId: string },
-  repairClients: AuthClient[] = [auth],
 ): Promise<ActivationResult> {
   const resolution = await Effect.runPromise(deps.places.resolve({ place: input.place }));
   if (!resolution) {
@@ -37,7 +32,7 @@ export async function activateCommunity(
   }
   const place = resolution.place;
 
-  const existing = await existingActivation(deps, place, repairClients);
+  const existing = await existingActivation(deps, place);
   if (existing) return existing;
 
   let organization: { id: string };
@@ -45,14 +40,14 @@ export async function activateCommunity(
     organization = await auth.createOrganization({ name: place.name, slug: place.slug });
   } catch (error) {
     if (!(error instanceof ORPCError && error.code === "CONFLICT")) throw error;
-    const raced = await existingActivation(deps, place, repairClients);
+    const raced = await existingActivation(deps, place);
     if (raced) return raced;
     throw new ORPCError("CONFLICT", {
       message: "This community's name is already used by another community",
     });
   }
 
-  const linked = await linkOrganization(deps, auth, repairClients, {
+  const linked = await linkOrganization(deps, auth, {
     place,
     organizationId: organization.id,
     userId: input.userId,
@@ -78,7 +73,6 @@ export async function activateCommunity(
 async function linkOrganization(
   deps: ActivateCommunityDeps,
   auth: AuthClient,
-  repairClients: AuthClient[],
   input: {
     place: { id: string; slug: string; name: string };
     organizationId: string;
@@ -100,31 +94,20 @@ async function linkOrganization(
     }),
   );
 
-  const storedJoinCode = (activation.node.metadata as { joinCodeId?: string } | null)?.joinCodeId;
-  const repaired =
-    activation.created || storedJoinCode
-      ? null
-      : await ensureCommunityJoinCode(deps.nodes, repairClients, activation.node);
   return {
     node: activation.node,
     created: activation.created,
-    joinCode: activation.created ? joinCode.code : storedJoinCode || repaired || "",
+    joinCode: activation.created ? joinCode.code : requireJoinCode(activation.node),
   };
 }
 
 async function existingActivation(
   deps: ActivateCommunityDeps,
   place: { id: string; slug: string },
-  repairClients: AuthClient[],
 ): Promise<ActivationResult | null> {
   const existing = await Effect.runPromise(deps.nodes.getByPlace(place.id));
   if (!existing) return null;
-  const joinCode = await ensureCommunityJoinCode(deps.nodes, repairClients, existing);
-  if (!joinCode) {
-    throw new ORPCError("CONFLICT", {
-      message: "This community is missing its join code",
-    });
-  }
+  const joinCode = requireJoinCode(existing);
   return {
     nodeId: existing.id,
     placeId: place.id,
@@ -133,4 +116,15 @@ async function existingActivation(
     joinCode,
     alreadyActivated: true,
   };
+}
+
+function requireJoinCode(node: Parameters<typeof communityJoinCode>[0]): string {
+  const joinCode = communityJoinCode(node);
+  if (!joinCode) {
+    throw new ORPCError("CONFLICT", {
+      message: "This community is missing its join code",
+      data: { nodeId: node.id },
+    });
+  }
+  return joinCode;
 }

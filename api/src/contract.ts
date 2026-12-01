@@ -1463,18 +1463,6 @@ export const contract = oc.router({
     )
     .errors({ UNAUTHORIZED, FORBIDDEN }),
 
-  repairCommunityJoin: oc
-    .route({
-      method: "POST",
-      path: "/admin/nodes/{nodeId}/join-code",
-      summary: "Give a community its standing join code",
-      description:
-        "Platform admins only. Links the node to its site's organization when the node has none, then mints and attaches the standing join code. Returns the code, or the reason it could not be made.",
-    })
-    .input(z.object({ nodeId: z.uuid() }))
-    .output(z.object({ nodeId: z.uuid(), orgId: z.string(), joinCodeId: z.string() }))
-    .errors({ UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT }),
-
   getPlatformAttendance: oc
     .route({
       method: "GET",

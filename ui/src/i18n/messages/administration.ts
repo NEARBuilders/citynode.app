@@ -1891,25 +1891,6 @@ export const administrationMessages = createMessageCatalogs(["en", "es", "fr", "
   "admin.joinCode.column": ["Join", "Unirse", "Adhésion", "加入"],
   "admin.joinCode.has": ["Has code", "Con código", "Code prêt", "已有加入码"],
   "admin.joinCode.missing": ["Missing", "Falta", "Manquant", "缺失"],
-  "admin.joinCode.attention": [
-    "Members can't join: this community has no join code.",
-    "Los miembros no pueden unirse: esta comunidad no tiene código de acceso.",
-    "Les membres ne peuvent pas rejoindre : cette communauté n’a pas de code d’adhésion.",
-    "成员无法加入：该社区没有加入码。",
-  ],
-  "admin.joinCode.repair": ["Repair", "Reparar", "Réparer", "修复"],
-  "admin.joinCode.repaired": [
-    "Join code attached. Members can join now.",
-    "Código de acceso añadido. Los miembros ya pueden unirse.",
-    "Code d’adhésion ajouté. Les membres peuvent rejoindre.",
-    "已添加加入码，成员现在可以加入。",
-  ],
-  "admin.joinCode.repairFailed": [
-    "Repair failed: {reason}",
-    "No se pudo reparar: {reason}",
-    "Échec de la réparation : {reason}",
-    "修复失败：{reason}",
-  ],
   "admin.community.attentionNoSite": [
     "This community has no site yet.",
     "Esta comunidad aún no tiene sitio.",
