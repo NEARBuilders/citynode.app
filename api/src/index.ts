@@ -2873,8 +2873,13 @@ export default createPlugin.withPlugins<PluginsClient>()({
                 organizationId: redeemed.organizationId as string,
               };
             } catch (cause) {
-              const message = cause instanceof Error ? cause.message : String(cause);
-              if (/already/i.test(message)) {
+              const role = node.orgId
+                ? await auth.getActiveMemberRole({ organizationId: node.orgId }).then(
+                    (result) => result.role,
+                    () => null,
+                  )
+                : null;
+              if (role) {
                 return {
                   joined: true as const,
                   alreadyMember: true,
