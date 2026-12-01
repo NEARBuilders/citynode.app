@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { readSessionNearAccountId } from "better-near-auth/react";
+import type { ListedNearAccount } from "better-near-auth";
 import {
   type Passkey,
   type SessionData,
@@ -95,6 +95,21 @@ function Home() {
     },
     staleTime: 60 * 1000,
   });
+  const signedInWithAccount = !!session?.user && !session.user.isAnonymous;
+  const linkedNearAccounts = useQuery({
+    queryKey: ["near-accounts"],
+    queryFn: async (): Promise<ListedNearAccount[]> => {
+      const { data, error } = await auth.near.listAccounts();
+      if (error) throw new Error(error.message);
+      return data?.accounts ?? [];
+    },
+    enabled: signedInWithAccount,
+    staleTime: 60 * 1000,
+  });
+  const linkedNearAccountId = linkedNearAccounts.isSuccess
+    ? ((linkedNearAccounts.data.find((account) => account.isPrimary) ?? linkedNearAccounts.data[0])
+        ?.accountId ?? null)
+    : nearAccountId;
   const organizations = useQuery(organizationsQueryOptions(apiClient, session?.user?.id));
   const invitations = useQuery({
     queryKey: ["user-invitations"],
@@ -174,13 +189,14 @@ function Home() {
     refreshingStaleMembership ||
     (!!communityOrgId && tenant.isPending) ||
     (!!activeOrgId && authContext.isPending) ||
+    (signedInWithAccount && linkedNearAccounts.isPending) ||
     passkeys.isPending;
 
   const steps = getNextSteps(
     {
       isAnonymous: user?.isAnonymous ?? false,
       hasPasskey: (passkeys.data?.length ?? 0) > 0,
-      hasNear: !!nearAccountId || !!readSessionNearAccountId({ data: session }),
+      hasNear: !!linkedNearAccountId,
       membership: membership.status === "unknown" && community ? "active" : membership.status,
       communityCount: membership.status === "choose" ? membership.count : 0,
       community,
@@ -302,7 +318,7 @@ function Home() {
           {identityReady && user ? (
             <IdentityCard
               user={user}
-              nearAccountId={nearAccountId}
+              nearAccountId={linkedNearAccountId}
               passkeyCount={passkeys.data?.length ?? 0}
             />
           ) : (

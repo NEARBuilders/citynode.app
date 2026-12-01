@@ -1192,10 +1192,10 @@ export const commonMessages = createMessageCatalogs(["en", "es", "fr", "zh"], {
   ],
   "dashboard.linkNearAction": ["Set up", "Configurar", "Configurer", "去设置"],
   "dashboard.linkNearHint": [
-    "Create one from a passkey or link a wallet you already have. Staking and DAO actions need it.",
-    "Crea una con una llave de acceso o vincula una cartera que ya tengas. La necesitas para hacer stake y actuar en la DAO.",
-    "Créez-en un avec une clé d'accès ou associez un portefeuille existant. Il est nécessaire pour le staking et les actions de la DAO.",
-    "用通行密钥创建一个，或关联你已有的钱包。质押和 DAO 操作都需要它。",
+    "Add a passkey to create one, or link a wallet you already have. Staking and DAO actions need it.",
+    "Añade una llave de acceso para crear una, o vincula una cartera que ya tengas. La necesitas para hacer stake y actuar en la DAO.",
+    "Ajoutez une clé d'accès pour en créer un, ou associez un portefeuille existant. Il est nécessaire pour le staking et les actions de la DAO.",
+    "添加通行密钥即可创建一个，或关联你已有的钱包。质押和 DAO 操作都需要它。",
   ],
   "dashboard.makeOfficial": [
     "Make a community official",

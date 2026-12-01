@@ -7,8 +7,7 @@ import type { AppDescriptor } from "everything-dev/descriptor";
  * `bos dev`/typecheck resolution honors this file (development only).
  *
  * Auth is the published @everything-dev/auth-plugin (server + UI) inherited
- * from the extends chain. Social sign-in turns on locally when a developer
- * sets GITHUB_CLIENT_ID / GOOGLE_CLIENT_ID (plus the matching secrets) in .env.
+ * from the extends chain.
  */
 export default {
   api: {

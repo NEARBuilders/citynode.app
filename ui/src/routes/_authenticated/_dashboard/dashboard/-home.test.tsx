@@ -35,6 +35,7 @@ const harness = vi.hoisted(() => ({
   attendanceReads: [] as string[],
   passkeys: [{ id: "passkey-1" }] as { id: string }[],
   nearAccountId: "member.testnet" as string | null,
+  linkedNearAccountId: "member.testnet" as string | null,
   teamRequests: [] as Record<string, unknown>[],
   dismissed: [] as string[],
   navigations: [] as unknown[],
@@ -150,7 +151,16 @@ vi.mock("@/app", () => ({
     passkey: { listUserPasskeys: async () => ({ data: harness.passkeys }) },
     organization: { setActive, setActiveTeam },
     getSession: async () => ({ data: session(), error: null }),
-    near: { getProfile: async () => ({ data: null }), disconnect: async () => {} },
+    near: {
+      getProfile: async () => ({ data: null }),
+      disconnect: async () => {},
+      listAccounts: async () => ({
+        data: {
+          accounts: harness.linkedNearAccountId ? [{ accountId: harness.linkedNearAccountId }] : [],
+        },
+        error: null,
+      }),
+    },
   }),
   useApiClient: () => api,
   pluginPath: (path: string) => path,
@@ -168,6 +178,7 @@ afterEach(() => {
   for (const client of clients.splice(0)) client.clear();
   harness.user = {};
   harness.nearAccountId = "member.testnet";
+  harness.linkedNearAccountId = "member.testnet";
   harness.activeOrganizationId = null;
   harness.organizations = [];
   harness.organizationsFail = false;
@@ -339,7 +350,8 @@ describe("Home for a member who joined by QR", () => {
 
   it("asks someone who signed in with email to get a NEAR account first", async () => {
     harness.user = { id: "user-2", name: "Sam", email: "sam@example.com" };
-    harness.nearAccountId = null;
+    harness.nearAccountId = "browser-wallet.testnet";
+    harness.linkedNearAccountId = null;
     harness.passkeys = [];
     harness.activeOrganizationId = "org-1";
     harness.organizations = [{ id: "org-1", name: "Example Community", slug: "example" }];
@@ -350,6 +362,8 @@ describe("Home for a member who joined by QR", () => {
     expect(step.textContent).toContain("Get your NEAR account");
     expect(step.querySelector("a")?.getAttribute("href")).toBe("/settings/auth-methods");
     expect(stepIds()[0]).toBe("link-near");
+    const identity = await screen.findByTestId("home-identity");
+    expect(identity.textContent).not.toContain("browser-wallet.testnet");
   });
 
   it("lists the events they checked in at across every community", async () => {
@@ -688,6 +702,7 @@ describe("who sees the community overview on Home", () => {
     inHarbor(owner, { ...member, isAnonymous: true });
     harness.passkeys = [];
     harness.nearAccountId = null;
+    harness.linkedNearAccountId = null;
     renderHome();
 
     const safety = await screen.findByTestId("home-owner.account-safety");
