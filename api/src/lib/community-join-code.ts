@@ -153,6 +153,19 @@ let backfillInFlight: Promise<void> | null = null;
 let backfillReadyAt = 0;
 let adminBackfillReadyAt = 0;
 
+function holdRepairGate(nodeId: string): (code: string | null) => string | null {
+  let settle: (code: string | null) => void = () => undefined;
+  const gate = new Promise<string | null>((resolve) => {
+    settle = resolve;
+  });
+  ensuring.set(nodeId, gate);
+  return (code) => {
+    if (ensuring.get(nodeId) === gate) ensuring.delete(nodeId);
+    settle(code);
+    return code;
+  };
+}
+
 async function attachMinted(
   nodes: NodesService,
   clients: AuthClient[],
@@ -212,16 +225,7 @@ export function ensureCommunityJoinCode(
   }
   const pending = ensuring.get(node.id);
   if (pending) return afterSharedRepair(nodes, clients, node, pending);
-  let settle: (code: string | null) => void = () => undefined;
-  const gate = new Promise<string | null>((resolve) => {
-    settle = resolve;
-  });
-  ensuring.set(node.id, gate);
-  const finish = (code: string | null) => {
-    if (ensuring.get(node.id) === gate) ensuring.delete(node.id);
-    settle(code);
-    return code;
-  };
+  const finish = holdRepairGate(node.id);
   return repairCommunityJoinCode(nodes, clients, { ...node, orgId })
     .then((code) => finish(code))
     .catch(async (error: unknown) => {
@@ -297,7 +301,25 @@ export async function repairCommunityJoinForAdmin(
   clients: AuthClient[],
   nodeId: string,
 ): Promise<RepairedCommunityJoin> {
-  await ensuring.get(nodeId)?.catch(() => null);
+  for (let pending = ensuring.get(nodeId); pending; pending = ensuring.get(nodeId)) {
+    await pending.catch(() => null);
+  }
+  const finish = holdRepairGate(nodeId);
+  try {
+    const repaired = await repairHeldCommunityJoin(nodes, clients, nodeId);
+    finish(repaired.joinCodeId);
+    return repaired;
+  } catch (error) {
+    finish(null);
+    throw error;
+  }
+}
+
+async function repairHeldCommunityJoin(
+  nodes: NodesService,
+  clients: AuthClient[],
+  nodeId: string,
+): Promise<RepairedCommunityJoin> {
   const found = await Effect.runPromise(nodes.getById(nodeId));
   if (!found || found.kind === PLATFORM_NODE_KIND) {
     throw new ORPCError("NOT_FOUND", {
