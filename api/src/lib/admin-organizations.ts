@@ -50,8 +50,11 @@ export function organizationLinks(
     const link = linkOf(node.orgId);
     link.community ??= { nodeId: node.id, slug: node.slug, name: node.name };
   }
-  for (const tenant of tenants) {
-    if (!tenant.orgId || tenant.deletedAt) continue;
+  const liveFirst = [...tenants].sort(
+    (a, b) => Number(Boolean(a.deletedAt)) - Number(Boolean(b.deletedAt)),
+  );
+  for (const tenant of liveFirst) {
+    if (!tenant.orgId) continue;
     const link = linkOf(tenant.orgId);
     link.site ??= { id: tenant.id, accountId: tenant.accountId, status: tenant.status };
   }
@@ -101,6 +104,9 @@ export function organizationDeleteRefusal(
   }
   if (link?.community) {
     return `The ${link.community.name} community still uses this organization. Delete the community first.`;
+  }
+  if (link?.site?.status === "pending_deletion") {
+    return `The site ${link.site.accountId} is pending deletion but can still be restored, so it still uses this organization.`;
   }
   if (link?.site) {
     return `The site ${link.site.accountId} still uses this organization. Delete the site first.`;

@@ -202,6 +202,7 @@ const adminContext = {
 };
 
 let tenantOrgNodeless = "";
+let pendingTenant = "";
 
 beforeAll(async () => {
   await getPluginClient(undefined, { auth: authStub } as never);
@@ -211,6 +212,15 @@ beforeAll(async () => {
   );
   const tenant = await owner.createTenant({ name: "Site only", accountId: "audit-site.near" });
   tenantOrgNodeless = tenant.id;
+  const pendingOwner = await getPluginClient(
+    daoContext("pending-owner", "org-site-pending", "audit-pending-owner.near"),
+  );
+  const pending = await pendingOwner.createTenant({
+    name: "Pending site",
+    accountId: "audit-pending.near",
+  });
+  pendingTenant = pending.id;
+  await pendingOwner.deleteTenant({ tenantId: pending.id });
 }, 60_000);
 afterAll(teardown);
 
@@ -225,6 +235,10 @@ beforeEach(() => {
     member("stray-user.near", "member"),
   ]);
   addOrganization("org-site-only", [member("tenant-owner", "owner")]);
+  addOrganization("org-site-pending", [
+    member("pending-owner", "owner"),
+    member("pending-helper", "member"),
+  ]);
   addOrganization("org-platform", [member("platform-admin", "owner")], {
     platformStations: "true",
   });
@@ -262,7 +276,7 @@ describe("admin organization audit", () => {
     const admin = await getPluginClient(adminContext);
     const { organizations: listed, total } = await admin.getAdminOrganizations({});
 
-    expect(total).toBe(5);
+    expect(total).toBe(6);
     expect(listed.map((organization) => organization.id)).not.toContain("org-personal");
     expect(listed.map((organization) => organization.id)).not.toContain("uid-legacy.near");
     const byId = new Map(listed.map((organization) => [organization.id, organization]));
@@ -283,6 +297,10 @@ describe("admin organization audit", () => {
       site: { id: tenantOrgNodeless, accountId: "audit-site.near" },
     });
     expect(byId.get("org-platform")).toMatchObject({ platform: true });
+    expect(byId.get("org-site-pending")).toMatchObject({
+      community: null,
+      site: { id: pendingTenant, accountId: "audit-pending.near", status: "pending_deletion" },
+    });
   });
 
   it("passes the search through to the auth plugin", async () => {
@@ -428,6 +446,12 @@ describe("admin organization audit", () => {
       message: expect.stringContaining("site"),
     });
     await expect(
+      admin.deleteAdminOrganization({ organizationId: "org-site-pending" }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringContaining("pending deletion"),
+    });
+    await expect(
       admin.deleteAdminOrganization({ organizationId: "org-platform" }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     await expect(
@@ -441,6 +465,7 @@ describe("admin organization audit", () => {
       expect.arrayContaining([
         "org-chicago",
         "org-site-only",
+        "org-site-pending",
         "org-platform",
         "org-personal",
         "uid-legacy.near",

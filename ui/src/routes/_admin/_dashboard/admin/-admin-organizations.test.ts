@@ -3,7 +3,7 @@ import {
   type AdminOrganization,
   filterOrganizations,
   isUnusedOrganization,
-  organizationActionErrorMessage,
+  organizationActionError,
   parseOrganizationsFilter,
   withoutMemberships,
 } from "./-admin-organizations";
@@ -70,23 +70,34 @@ describe("admin organizations", () => {
   });
 });
 
-describe("organizationActionErrorMessage", () => {
+describe("organizationActionError", () => {
   it("names the only-owner refusal when removing a member", () => {
-    expect(organizationActionErrorMessage("remove", { code: "BAD_REQUEST", status: 400 })).toBe(
-      "admin.orgs.onlyOwnerError",
-    );
+    expect(organizationActionError("remove", { code: "BAD_REQUEST", status: 400 })).toEqual({
+      messageId: "admin.orgs.onlyOwnerError",
+    });
   });
 
-  it("names the in-use refusal when deleting an organization", () => {
-    expect(organizationActionErrorMessage("delete", { code: "CONFLICT", status: 409 })).toBe(
-      "admin.orgs.inUseError",
-    );
+  it("shows the server's reason when a delete is refused", () => {
+    expect(
+      organizationActionError("delete", {
+        code: "CONFLICT",
+        message: "The Lagos community still uses this organization. Delete the community first.",
+      }),
+    ).toEqual({
+      text: "The Lagos community still uses this organization. Delete the community first.",
+    });
+  });
+
+  it("falls back to the general in-use message when the refusal has no reason", () => {
+    expect(organizationActionError("delete", { code: "CONFLICT", message: "" })).toEqual({
+      messageId: "admin.orgs.inUseError",
+    });
   });
 
   it("leaves other errors to the shared messages", () => {
-    expect(organizationActionErrorMessage("remove", { code: "CONFLICT" })).toBeNull();
-    expect(organizationActionErrorMessage("delete", { code: "BAD_REQUEST" })).toBeNull();
-    expect(organizationActionErrorMessage("delete", new Error("boom"))).toBeNull();
+    expect(organizationActionError("remove", { code: "CONFLICT" })).toBeNull();
+    expect(organizationActionError("delete", { code: "BAD_REQUEST" })).toBeNull();
+    expect(organizationActionError("delete", new Error("boom"))).toBeNull();
   });
 });
 

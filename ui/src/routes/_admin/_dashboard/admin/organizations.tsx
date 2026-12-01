@@ -43,7 +43,7 @@ import {
   filterOrganizations,
   isUnusedOrganization,
   type OrganizationsFilter,
-  organizationActionErrorMessage,
+  organizationActionError,
   parseOrganizationsFilter,
   withoutMemberships,
 } from "./-admin-organizations";
@@ -98,8 +98,14 @@ function AdminOrganizations() {
       toast.success(translate("admin.orgs.deleted"));
     },
     onError: (error: Error) => {
-      const messageId = organizationActionErrorMessage("delete", error);
-      toast.error(messageId ? translate(messageId) : appErrorMessage(error, translate));
+      const known = organizationActionError("delete", error);
+      toast.error(
+        !known
+          ? appErrorMessage(error, translate)
+          : "text" in known
+            ? known.text
+            : translate(known.messageId),
+      );
     },
   });
 
@@ -268,8 +274,14 @@ function MembershipLookup() {
       toast.success(translate("admin.orgs.removed"));
     },
     onError: (error: Error) => {
-      const messageId = organizationActionErrorMessage("remove", error);
-      toast.error(messageId ? translate(messageId) : appErrorMessage(error, translate));
+      const known = organizationActionError("remove", error);
+      toast.error(
+        !known
+          ? appErrorMessage(error, translate)
+          : "text" in known
+            ? known.text
+            : translate(known.messageId),
+      );
     },
   });
   const submit = (event: FormEvent) => {
@@ -427,7 +439,12 @@ function UsedBy({ organization }: { organization: AdminOrganization }) {
   if (organization.site) {
     return (
       <span className="text-muted-foreground">
-        {translate("admin.orgs.site", { account: organization.site.accountId })}
+        {translate(
+          organization.site.status === "pending_deletion"
+            ? "admin.orgs.sitePendingDeletion"
+            : "admin.orgs.site",
+          { account: organization.site.accountId },
+        )}
       </span>
     );
   }

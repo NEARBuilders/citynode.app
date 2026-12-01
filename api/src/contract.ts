@@ -1561,7 +1561,7 @@ export const contract = oc.router({
       path: "/admin/organizations/memberships",
       summary: "Find every organization a user belongs to",
       description:
-        "Platform admins only — matches a NEAR account, user id, name or email against every non-personal organization's members, case-insensitively.",
+        "Platform admins only — finds the person by user id, email or name through the auth plugin, then lists their memberships in every non-personal organization. A NEAR account only matches through the email auth derives for a top-level account (alice.near → alice@near.email); people who linked NEAR later, or use a sub-account or implicit account, are found by user id or name.",
     })
     .input(z.object({ query: z.string().trim().min(2).max(200) }))
     .output(z.object({ memberships: z.array(AdminOrganizationMembershipSchema) }))

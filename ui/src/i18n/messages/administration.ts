@@ -2433,6 +2433,12 @@ export const administrationMessages = createMessageCatalogs(["en", "es", "fr", "
   "admin.orgs.unused": ["Unused", "Sin uso", "Inutilisée", "未使用"],
   "admin.orgs.platform": ["Platform", "Plataforma", "Plateforme", "平台"],
   "admin.orgs.site": ["Site {account}", "Sitio {account}", "Site {account}", "站点 {account}"],
+  "admin.orgs.sitePendingDeletion": [
+    "Site {account} (pending deletion)",
+    "Sitio {account} (pendiente de eliminar)",
+    "Site {account} (suppression en attente)",
+    "站点 {account}（待删除）",
+  ],
   "admin.orgs.delete": ["Delete", "Eliminar", "Supprimer", "删除"],
   "admin.orgs.deleteTitle": [
     "Delete {name}?",
@@ -2459,16 +2465,16 @@ export const administrationMessages = createMessageCatalogs(["en", "es", "fr", "
     "查找某人的组织",
   ],
   "admin.orgs.lookupDescription": [
-    "Search by NEAR account, user id, name or email, then remove memberships that shouldn't be there.",
-    "Busca por cuenta NEAR, id de usuario, nombre o correo y quita las membresías que sobran.",
-    "Recherchez par compte NEAR, identifiant, nom ou e-mail, puis retirez les adhésions en trop.",
-    "按 NEAR 账户、用户 ID、名称或邮箱搜索，然后移除不该存在的成员关系。",
+    "Search by user id, name, email or NEAR account, then remove memberships that shouldn't be there. A NEAR account only finds people who signed in with a top-level account like alice.near, so if nothing comes up, try their user id or name.",
+    "Busca por id de usuario, nombre, correo o cuenta NEAR y quita las membresías que sobran. Una cuenta NEAR solo encuentra a quienes iniciaron sesión con una cuenta principal como alice.near; si no aparece nada, prueba con su id de usuario o nombre.",
+    "Recherchez par identifiant, nom, e-mail ou compte NEAR, puis retirez les adhésions en trop. Un compte NEAR ne trouve que les personnes connectées avec un compte principal comme alice.near ; si rien n’apparaît, essayez leur identifiant ou leur nom.",
+    "按用户 ID、名称、邮箱或 NEAR 账户搜索，然后移除不该存在的成员关系。NEAR 账户只能找到用 alice.near 这类顶级账户登录的人；如果没有结果，请改用其用户 ID 或名称。",
   ],
   "admin.orgs.lookupLabel": [
-    "NEAR account, user id, name or email",
-    "Cuenta NEAR, id de usuario, nombre o correo",
-    "Compte NEAR, identifiant, nom ou e-mail",
-    "NEAR 账户、用户 ID、名称或邮箱",
+    "User id, name, email or NEAR account",
+    "Id de usuario, nombre, correo o cuenta NEAR",
+    "Identifiant, nom, e-mail ou compte NEAR",
+    "用户 ID、名称、邮箱或 NEAR 账户",
   ],
   "admin.orgs.lookup": ["Find", "Buscar", "Rechercher", "查找"],
   "admin.orgs.lookupFailed": [

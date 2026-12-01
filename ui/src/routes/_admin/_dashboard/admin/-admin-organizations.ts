@@ -37,14 +37,23 @@ export function filterOrganizations(
     );
 }
 
-export function organizationActionErrorMessage(
+export type OrganizationActionError = { messageId: AppMessageId } | { text: string };
+
+export function organizationActionError(
   action: "delete" | "remove",
   error: unknown,
-): AppMessageId | null {
+): OrganizationActionError | null {
   if (!error || typeof error !== "object") return null;
   const code = Reflect.get(error, "code");
-  if (action === "remove" && code === "BAD_REQUEST") return "admin.orgs.onlyOwnerError";
-  if (action === "delete" && code === "CONFLICT") return "admin.orgs.inUseError";
+  if (action === "remove" && code === "BAD_REQUEST") {
+    return { messageId: "admin.orgs.onlyOwnerError" };
+  }
+  if (action === "delete" && code === "CONFLICT") {
+    const message = Reflect.get(error, "message");
+    return typeof message === "string" && message.trim()
+      ? { text: message }
+      : { messageId: "admin.orgs.inUseError" };
+  }
   return null;
 }
 
