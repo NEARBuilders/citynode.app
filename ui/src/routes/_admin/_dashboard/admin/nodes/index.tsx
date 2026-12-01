@@ -37,6 +37,7 @@ import {
   adminNodeListQueryOptions,
 } from "@/lib/queries/nodes";
 import { humanize, ListSkeleton, tenantStatusTone } from "../-admin-ui";
+import { JoinCodeBadge } from "./-community-join-repair";
 import { filterNodeRows } from "./-node-management";
 
 type AdminNodeSearch = {
@@ -160,6 +161,11 @@ function AdminNodes() {
             {humanize(row.original.status, translate)}
           </Badge>
         ),
+      },
+      {
+        id: "join",
+        header: translate("admin.joinCode.column"),
+        cell: ({ row }) => <JoinCodeBadge nodeId={row.original.node.id} />,
       },
       {
         accessorKey: "validatorCount",
@@ -315,6 +321,7 @@ function AdminNodes() {
                     </ItemDescription>
                   </ItemContent>
                   <ItemActions>
+                    <JoinCodeBadge nodeId={row.node.id} />
                     <Badge variant={tenantStatusTone(row.status)}>
                       {humanize(row.status, translate)}
                     </Badge>

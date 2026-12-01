@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import { and, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { Context, DateTime, Effect, Layer } from "effect";
 import type { Database } from "../db/index";
 import { DatabaseTag } from "../db/layer";
@@ -92,6 +92,7 @@ export interface NodesService {
   getByPlace(placeId: string): NodeEffect<NodeRecord | null>;
   listMissingJoinCodes(): NodeEffect<MissingJoinCode[]>;
   attachJoinCodeIfMissing(id: string, joinCodeId: string): NodeEffect<boolean>;
+  linkOrgFromTenant(id: string): NodeEffect<NodeRecord | null>;
   activateForPlace(input: {
     placeId: string;
     orgId: string;
@@ -581,6 +582,25 @@ export const NodesLive = Layer.effect(
           return rows.length > 0;
         },
       ),
+
+      linkOrgFromTenant: Effect.fn("NodesService.linkOrgFromTenant")(function* (id) {
+        const updatedAt = yield* DateTime.nowAsDate;
+        yield* query(() =>
+          db
+            .update(nodesTable)
+            .set({ orgId: tenantsTable.orgId, updatedAt })
+            .from(tenantsTable)
+            .where(
+              and(
+                eq(nodesTable.id, id),
+                isNull(nodesTable.orgId),
+                eq(tenantsTable.id, nodesTable.tenantId),
+                isNotNull(tenantsTable.orgId),
+              ),
+            ),
+        );
+        return yield* readNode(id);
+      }),
 
       activateForPlace: Effect.fn("NodesService.activateForPlace")(function* (input) {
         const outcome = yield* query(() =>

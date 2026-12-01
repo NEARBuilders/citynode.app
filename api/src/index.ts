@@ -12,6 +12,7 @@ import type { AuthPluginContext as AuthContext } from "./lib/auth-types.gen";
 import {
   type AuthClient,
   ensureCommunityJoinCode,
+  repairCommunityJoinForAdmin,
   scheduleCommunityJoinCodeBackfill,
 } from "./lib/community-join-code";
 import { ContextSchema } from "./lib/context";
@@ -38,6 +39,7 @@ import {
 import { communityPath, createNearbuilders } from "./services/nearbuilders";
 import type { BulletinPublisher, NodeEffect, NodeRecord, NodesService } from "./services/nodes";
 import {
+  hasJoinCode,
   isCommunityPlaceholderTenant,
   isReservedCommunityAccountId,
   NodesLive,
@@ -1681,6 +1683,40 @@ export default createPlugin.withPlugins<PluginsClient>()({
         });
         return yield* services.attendance.history({ userId: context.userId, communities });
       }),
+
+      listCommunityJoinCodes: builder.listCommunityJoinCodes
+        .use(requireAuth)
+        .use(requireAdmin)
+        .effect(function* () {
+          const services = yield* ApiServices;
+          const nodes = yield* services.nodes.list({});
+          return {
+            communities: nodes.flatMap((node) =>
+              node.placeId ? [{ nodeId: node.id, hasJoinCode: hasJoinCode(node.metadata) }] : [],
+            ),
+          };
+        }),
+
+      repairCommunityJoin: builder.repairCommunityJoin
+        .use(requireAuth)
+        .use(requireAdmin)
+        .effect(function* ({ input, context }) {
+          const services = yield* ApiServices;
+          return yield* Effect.tryPromise({
+            try: () =>
+              repairCommunityJoinForAdmin(
+                services.nodes,
+                communityJoinCodeClients(context),
+                input.nodeId,
+              ),
+            catch: (error) =>
+              error instanceof ORPCError
+                ? error
+                : new ORPCError("INTERNAL_SERVER_ERROR", {
+                    message: `Could not repair the join code: ${error instanceof Error ? error.message : String(error)}`,
+                  }),
+          });
+        }),
 
       getPlatformAttendance: builder.getPlatformAttendance
         .use(requireAuth)

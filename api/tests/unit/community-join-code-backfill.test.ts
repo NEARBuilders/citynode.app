@@ -79,4 +79,26 @@ describe("backfilling community join codes", () => {
 
     expect(listMissingJoinCodes).toHaveBeenCalledTimes(2);
   });
+
+  it("logs each community it could not repair, with the cause", async () => {
+    const { nodes } = nodesWithMissingCodes();
+    const logged: string[] = [];
+    const capture = (...args: unknown[]) => {
+      logged.push(
+        args.map((arg) => (typeof arg === "string" ? arg : JSON.stringify(arg))).join(" "),
+      );
+    };
+    const spies = (["log", "info", "warn", "error"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(capture),
+    );
+    try {
+      await backfillCommunityJoinCodes(nodes, [failingClient], { platformAdmin: true });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    const output = logged.join("\n");
+    expect(output).toContain("node-lagos");
+    expect(output).toContain("auth is down");
+    expect(output).toMatch(/unrepaired/);
+  });
 });

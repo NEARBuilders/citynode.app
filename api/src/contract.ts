@@ -1448,6 +1448,33 @@ export const contract = oc.router({
     .output(AttendanceReconcileSchema)
     .errors({ UNAUTHORIZED, FORBIDDEN }),
 
+  listCommunityJoinCodes: oc
+    .route({
+      method: "GET",
+      path: "/admin/join-codes",
+      summary: "List which communities have a standing join code",
+      description:
+        "Platform admins only. One row per community with a place: whether it has the standing join code members join with.",
+    })
+    .output(
+      z.object({
+        communities: z.array(z.object({ nodeId: z.uuid(), hasJoinCode: z.boolean() })),
+      }),
+    )
+    .errors({ UNAUTHORIZED, FORBIDDEN }),
+
+  repairCommunityJoin: oc
+    .route({
+      method: "POST",
+      path: "/admin/nodes/{nodeId}/join-code",
+      summary: "Give a community its standing join code",
+      description:
+        "Platform admins only. Links the node to its site's organization when the node has none, then mints and attaches the standing join code. Returns the code, or the reason it could not be made.",
+    })
+    .input(z.object({ nodeId: z.uuid() }))
+    .output(z.object({ nodeId: z.uuid(), orgId: z.string(), joinCodeId: z.string() }))
+    .errors({ UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT }),
+
   getPlatformAttendance: oc
     .route({
       method: "GET",
