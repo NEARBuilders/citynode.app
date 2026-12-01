@@ -35,6 +35,33 @@ interface StubOrganization {
 
 const organizations = new Map<string, StubOrganization>();
 const calls: string[] = [];
+const loaded: string[] = [];
+
+function stubUsers() {
+  const users = new Map<string, { id: string; name: string; email: string }>();
+  for (const organization of organizations.values()) {
+    for (const entry of organization.members) {
+      users.set(entry.userId, { id: entry.userId, name: entry.name, email: entry.email });
+    }
+  }
+  return [...users.values()];
+}
+
+function stubUser(user: { id: string; name: string; email: string }) {
+  return {
+    ...user,
+    emailVerified: false,
+    image: null,
+    isAnonymous: false,
+    locale: null,
+    role: "user",
+    banned: false,
+    banReason: null,
+    banExpires: null,
+    createdAt: new Date(0),
+    updatedAt: new Date(0),
+  };
+}
 
 function addOrganization(
   id: string,
@@ -44,7 +71,11 @@ function addOrganization(
   organizations.set(id, { id, name: id, slug: `${id}-slug`, metadata, members });
 }
 
-function member(accountId: string, role = "member", name = accountId): StubMember {
+function member(
+  accountId: string,
+  role = "member",
+  name = accountId === "stray-user.near" ? "Stray Person" : accountId,
+): StubMember {
   return {
     userId: `uid-${accountId}`,
     role,
@@ -58,6 +89,25 @@ function isPersonal(organization: StubOrganization) {
 }
 
 const authStubClient = {
+  adminGetUser: async ({ userId }: { userId: string }) => {
+    calls.push("adminGetUser");
+    const user = stubUsers().find((entry) => entry.id === userId);
+    if (!user) throw new ORPCError("NOT_FOUND");
+    return stubUser(user);
+  },
+  adminListUsers: async ({
+    searchValue = "",
+    searchField = "email",
+    limit = 100,
+  }: {
+    searchValue?: string;
+    searchField?: "email" | "name";
+    limit?: number;
+  } = {}) => {
+    calls.push("adminListUsers");
+    const found = stubUsers().filter((user) => user[searchField].includes(searchValue));
+    return { users: found.slice(0, limit).map(stubUser), total: found.length };
+  },
   adminListOrganizations: async ({
     search,
     personal,
@@ -92,6 +142,7 @@ const authStubClient = {
   },
   adminGetOrganizationFull: async ({ organizationId }: { organizationId: string }) => {
     calls.push("adminGetOrganizationFull");
+    loaded.push(organizationId);
     const organization = organizations.get(organizationId);
     if (!organization) throw new ORPCError("NOT_FOUND");
     return {
@@ -166,11 +217,12 @@ afterAll(teardown);
 beforeEach(() => {
   organizations.clear();
   calls.length = 0;
+  loaded.length = 0;
   addOrganization("org-acme", [member("stray-user.near", "owner"), member("other.near")]);
   addOrganization("org-malaysia", [member("stray-user.near", "owner")]);
   addOrganization("org-chicago", [
     member("chicago-owner.near", "owner"),
-    member("stray-user.near", "member", "Stray Person"),
+    member("stray-user.near", "member"),
   ]);
   addOrganization("org-site-only", [member("tenant-owner", "owner")]);
   addOrganization("org-platform", [member("platform-admin", "owner")], {
@@ -210,8 +262,9 @@ describe("admin organization audit", () => {
     const admin = await getPluginClient(adminContext);
     const { organizations: listed, total } = await admin.getAdminOrganizations({});
 
-    expect(total).toBe(6);
+    expect(total).toBe(5);
     expect(listed.map((organization) => organization.id)).not.toContain("org-personal");
+    expect(listed.map((organization) => organization.id)).not.toContain("uid-legacy.near");
     const byId = new Map(listed.map((organization) => [organization.id, organization]));
     expect(byId.get("org-acme")).toMatchObject({
       name: "org-acme",
@@ -256,11 +309,55 @@ describe("admin organization audit", () => {
       (await admin.getAdminUserOrganizations({ query: "uid-stray-user.near" })).memberships,
     ).toHaveLength(3);
     expect(
-      (await admin.getAdminUserOrganizations({ query: "stray person" })).memberships,
-    ).toHaveLength(1);
+      (await admin.getAdminUserOrganizations({ query: "Stray Person" })).memberships,
+    ).toHaveLength(3);
+    expect(
+      (await admin.getAdminUserOrganizations({ query: "stray-user@near.email" })).memberships,
+    ).toHaveLength(3);
+  });
+
+  it("finds the person before loading any organization, and stops when nobody matches", async () => {
+    const admin = await getPluginClient(adminContext);
     expect(
       (await admin.getAdminUserOrganizations({ query: "nobody-here.near" })).memberships,
     ).toEqual([]);
+    expect(calls).not.toContain("adminListOrganizations");
+    expect(calls).not.toContain("adminGetOrganizationFull");
+  });
+
+  it("only loads organizations that can hold the person", async () => {
+    const admin = await getPluginClient(adminContext);
+    addOrganization("org-empty", []);
+    await admin.getAdminUserOrganizations({ query: "stray-user.near" });
+    expect(loaded).not.toContain("org-empty");
+    expect(loaded).not.toContain("org-personal");
+    expect(new Set(loaded).size).toBe(loaded.length);
+  });
+
+  it("still lists an organization whose members could not be checked", async () => {
+    const admin = await getPluginClient(adminContext);
+    const original = authStub.client().adminGetOrganizationFull;
+    const spy = vi.spyOn(authStub, "client").mockImplementation(() => ({
+      ...authStubClient,
+      adminGetOrganizationFull: async (input: { organizationId: string }) => {
+        if (input.organizationId === "org-malaysia") throw new ORPCError("INTERNAL_SERVER_ERROR");
+        return original(input);
+      },
+    }));
+    try {
+      const { organizations: listed } = await admin.getAdminOrganizations({});
+      expect(listed.map((organization) => organization.id)).toContain("org-malaysia");
+      expect(listed.map((organization) => organization.id)).not.toContain("uid-legacy.near");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("leaves a legacy personal organization out of the lookup", async () => {
+    const admin = await getPluginClient(adminContext);
+    expect((await admin.getAdminUserOrganizations({ query: "legacy.near" })).memberships).toEqual(
+      [],
+    );
   });
 
   it("skips an organization deleted while the lookup runs", async () => {

@@ -25,6 +25,16 @@ export function adminUserOrganizationsQueryOptions(apiClient: ApiClient, query: 
   });
 }
 
-export function invalidateAdminOrganizationQueries(queryClient: QueryClient) {
-  return queryClient.invalidateQueries({ queryKey: adminOrganizationQueryKeys.all });
+export function invalidateAdminOrganizationList(queryClient: QueryClient) {
+  return queryClient.invalidateQueries({ queryKey: adminOrganizationQueryKeys.list() });
+}
+
+export function updateCachedMemberships<T>(
+  queryClient: QueryClient,
+  update: (data: T | undefined) => T | undefined,
+) {
+  queryClient.setQueriesData<T>(
+    { queryKey: [...adminOrganizationQueryKeys.all, "memberships"] },
+    update,
+  );
 }

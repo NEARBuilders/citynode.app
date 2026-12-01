@@ -5,6 +5,7 @@ import {
   isUnusedOrganization,
   organizationActionErrorMessage,
   parseOrganizationsFilter,
+  withoutMemberships,
 } from "./-admin-organizations";
 
 function organization(overrides: Partial<AdminOrganization>): AdminOrganization {
@@ -86,5 +87,35 @@ describe("organizationActionErrorMessage", () => {
     expect(organizationActionErrorMessage("remove", { code: "CONFLICT" })).toBeNull();
     expect(organizationActionErrorMessage("delete", { code: "BAD_REQUEST" })).toBeNull();
     expect(organizationActionErrorMessage("delete", new Error("boom"))).toBeNull();
+  });
+});
+
+describe("withoutMemberships", () => {
+  const memberships = {
+    memberships: [
+      { role: "owner", user: { id: "u1" }, organization: { id: "o1" } },
+      { role: "member", user: { id: "u1" }, organization: { id: "o2" } },
+      { role: "member", user: { id: "u2" }, organization: { id: "o2" } },
+    ],
+  };
+
+  it("drops one removed membership", () => {
+    expect(
+      withoutMemberships(memberships, { organizationId: "o2", userId: "u1" })?.memberships.map(
+        (entry) => `${entry.organization.id}:${entry.user.id}`,
+      ),
+    ).toEqual(["o1:u1", "o2:u2"]);
+  });
+
+  it("drops every membership of a deleted organization", () => {
+    expect(
+      withoutMemberships(memberships, { organizationId: "o2" })?.memberships.map(
+        (entry) => entry.organization.id,
+      ),
+    ).toEqual(["o1"]);
+  });
+
+  it("leaves an empty cache alone", () => {
+    expect(withoutMemberships(undefined, { organizationId: "o1" })).toBeUndefined();
   });
 });

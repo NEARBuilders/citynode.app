@@ -47,3 +47,17 @@ export function organizationActionErrorMessage(
   if (action === "delete" && code === "CONFLICT") return "admin.orgs.inUseError";
   return null;
 }
+
+export function withoutMemberships<
+  T extends { memberships: { user: { id: string }; organization: { id: string } }[] },
+>(data: T | undefined, removed: { organizationId: string; userId?: string }): T | undefined {
+  if (!data) return data;
+  return {
+    ...data,
+    memberships: data.memberships.filter(
+      (entry) =>
+        entry.organization.id !== removed.organizationId ||
+        (removed.userId !== undefined && entry.user.id !== removed.userId),
+    ),
+  };
+}

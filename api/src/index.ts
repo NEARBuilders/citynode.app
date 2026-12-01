@@ -9,7 +9,10 @@ import { contract, type EventOnboardingCodeSchema } from "./contract";
 import { DatabaseLive } from "./db/layer";
 import { activateCommunity } from "./lib/activate-community";
 import {
-  memberMatches,
+  isPersonalOrganization,
+  lookupEmail,
+  mightBeLegacyPersonal,
+  type OrganizationLink,
   organizationDeleteRefusal,
   organizationLinks,
   presentAdminOrganization,
@@ -688,6 +691,76 @@ export default createPlugin.withPlugins<PluginsClient>()({
           }
         }
       }, "Could not load organizations");
+
+    const loadOrganizationsFull = (auth: MemberAuthClient, organizationIds: string[]) =>
+      Effect.forEach(
+        organizationIds,
+        (organizationId) =>
+          callAuth(
+            () => auth.adminGetOrganizationFull({ organizationId }),
+            "Could not load the organization's members",
+          ).pipe(
+            Effect.catchIf(
+              (error) => error.code === "NOT_FOUND",
+              () => Effect.succeed(null),
+            ),
+          ),
+        { concurrency: 8 },
+      );
+
+    const withoutLegacyPersonal = (
+      auth: MemberAuthClient,
+      organizations: Awaited<
+        ReturnType<MemberAuthClient["adminListOrganizations"]>
+      >["organizations"],
+      links: Map<string, OrganizationLink>,
+    ) =>
+      Effect.gen(function* () {
+        const candidates = organizations.filter((organization) =>
+          mightBeLegacyPersonal(organization, links.get(organization.id)),
+        );
+        const details = yield* Effect.forEach(
+          candidates,
+          (organization) =>
+            callAuth(
+              () => auth.adminGetOrganizationFull({ organizationId: organization.id }),
+              "Could not load the organization's members",
+            ).pipe(Effect.orElseSucceed(() => null)),
+          { concurrency: 8 },
+        );
+        const personal = new Set(
+          details.flatMap((organization) =>
+            organization && isPersonalOrganization(organization) ? [organization.id] : [],
+          ),
+        );
+        return organizations.filter((organization) => !personal.has(organization.id));
+      });
+
+    const findLookupUserIds = (auth: MemberAuthClient, query: string) =>
+      callAuth(async () => {
+        const wanted = query.trim();
+        const ids = new Set<string>();
+        const byId = await auth.adminGetUser({ userId: wanted }).catch(() => null);
+        if (byId) ids.add(byId.id);
+        const email = lookupEmail(wanted);
+        if (email) {
+          const { users } = await auth.adminListUsers({
+            searchValue: email,
+            searchField: "email",
+            limit: 100,
+          });
+          for (const user of users) {
+            if (user.email.toLowerCase() === email) ids.add(user.id);
+          }
+        }
+        const { users } = await auth.adminListUsers({
+          searchValue: wanted,
+          searchField: "name",
+          limit: 100,
+        });
+        for (const user of users) ids.add(user.id);
+        return ids;
+      }, "Could not look up the person");
 
     const readOrganizationLinks = Effect.gen(function* () {
       const services = yield* ApiServices;
@@ -1850,8 +1923,9 @@ export default createPlugin.withPlugins<PluginsClient>()({
         .use(requireAdmin)
         .effect(function* ({ input, context }) {
           const auth = yield* memberAuthClient(context);
-          const organizations = yield* listAdminOrganizations(auth, input.search);
+          const listed = yield* listAdminOrganizations(auth, input.search);
           const links = yield* readOrganizationLinks;
+          const organizations = yield* withoutLegacyPersonal(auth, listed, links);
           return {
             organizations: organizations.map((organization) =>
               presentAdminOrganization(organization, links.get(organization.id)),
@@ -1865,27 +1939,21 @@ export default createPlugin.withPlugins<PluginsClient>()({
         .use(requireAdmin)
         .effect(function* ({ input, context }) {
           const auth = yield* memberAuthClient(context);
+          const userIds = yield* findLookupUserIds(auth, input.query);
+          if (userIds.size === 0) return { memberships: [] };
           const organizations = yield* listAdminOrganizations(auth);
           const links = yield* readOrganizationLinks;
-          const details = yield* Effect.forEach(
-            organizations,
-            (organization) =>
-              callAuth(
-                () => auth.adminGetOrganizationFull({ organizationId: organization.id }),
-                "Could not load the organization's members",
-              ).pipe(
-                Effect.catchIf(
-                  (error) => error.code === "NOT_FOUND",
-                  () => Effect.succeed(null),
-                ),
-              ),
-            { concurrency: 8 },
+          const details = yield* loadOrganizationsFull(
+            auth,
+            organizations
+              .filter((organization) => (organization.memberCount ?? 0) > 0)
+              .map((organization) => organization.id),
           );
           const memberships = details.flatMap((organization) =>
-            !organization
+            !organization || isPersonalOrganization(organization)
               ? []
               : organization.members
-                  .filter((member) => memberMatches(member, input.query))
+                  .filter((member) => userIds.has(member.userId))
                   .map((member) => ({
                     role: member.role,
                     user: {

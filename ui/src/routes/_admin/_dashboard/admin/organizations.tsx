@@ -35,7 +35,8 @@ import { pageTitle } from "@/lib/page-title";
 import {
   adminOrganizationsQueryOptions,
   adminUserOrganizationsQueryOptions,
-  invalidateAdminOrganizationQueries,
+  invalidateAdminOrganizationList,
+  updateCachedMemberships,
 } from "@/lib/queries/admin-organizations";
 import {
   type AdminOrganization,
@@ -44,12 +45,12 @@ import {
   type OrganizationsFilter,
   organizationActionErrorMessage,
   parseOrganizationsFilter,
+  withoutMemberships,
 } from "./-admin-organizations";
 import { ListSkeleton, LoadError } from "./-admin-ui";
 
-type Membership = Awaited<
-  ReturnType<ApiClient["getAdminUserOrganizations"]>
->["memberships"][number];
+type MembershipLookupResult = Awaited<ReturnType<ApiClient["getAdminUserOrganizations"]>>;
+type Membership = MembershipLookupResult["memberships"][number];
 
 const ALL = "all";
 
@@ -88,8 +89,11 @@ function AdminOrganizations() {
   const remove = useMutation({
     mutationFn: (organization: AdminOrganization) =>
       apiClient.deleteAdminOrganization({ organizationId: organization.id }),
-    onSuccess: async () => {
-      await invalidateAdminOrganizationQueries(queryClient);
+    onSuccess: async (_result, organization) => {
+      updateCachedMemberships<MembershipLookupResult>(queryClient, (data) =>
+        withoutMemberships(data, { organizationId: organization.id }),
+      );
+      await invalidateAdminOrganizationList(queryClient);
       setDeleting(null);
       toast.success(translate("admin.orgs.deleted"));
     },
@@ -252,8 +256,14 @@ function MembershipLookup() {
         organizationId: membership.organization.id,
         userId: membership.user.id,
       }),
-    onSuccess: async () => {
-      await invalidateAdminOrganizationQueries(queryClient);
+    onSuccess: async (_result, membership) => {
+      updateCachedMemberships<MembershipLookupResult>(queryClient, (data) =>
+        withoutMemberships(data, {
+          organizationId: membership.organization.id,
+          userId: membership.user.id,
+        }),
+      );
+      await invalidateAdminOrganizationList(queryClient);
       setRemoving(null);
       toast.success(translate("admin.orgs.removed"));
     },

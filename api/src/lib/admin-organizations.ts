@@ -108,19 +108,21 @@ export function organizationDeleteRefusal(
   return null;
 }
 
-export function memberMatches(
-  member: { userId: string; user: { name: string | null; email: string | null } | null },
-  query: string,
+export function mightBeLegacyPersonal(
+  organization: { memberCount?: number; metadata?: Record<string, unknown> | null },
+  link: OrganizationLink | undefined,
 ): boolean {
-  const wanted = query.trim().toLowerCase();
-  if (!wanted) return false;
-  if (member.userId.toLowerCase() === wanted) return true;
-  const email = member.user?.email?.toLowerCase() ?? "";
-  if (email && (email === wanted || email === nearAccountEmail(wanted))) return true;
-  return (member.user?.name?.toLowerCase() ?? "").includes(wanted);
+  if (link?.community || link?.site || isPlatformOrganization(organization)) return false;
+  return organization.memberCount === 1;
 }
 
-function nearAccountEmail(accountId: string): string | null {
+export function lookupEmail(query: string): string | null {
+  const wanted = query.trim().toLowerCase();
+  if (!wanted) return null;
+  return wanted.includes("@") ? wanted : nearAccountEmail(wanted);
+}
+
+export function nearAccountEmail(accountId: string): string | null {
   if (!accountId.endsWith(".near")) return null;
   const localPart = accountId.slice(0, -".near".length);
   return localPart && !localPart.includes(".") ? `${localPart}@near.email` : null;
