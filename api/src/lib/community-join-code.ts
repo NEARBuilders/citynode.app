@@ -11,6 +11,7 @@ const STANDING_JOIN_CODE_LIFETIME_MS = 10 * 365 * 24 * 60 * 60 * 1000;
 export interface JoinCodeCommunity {
   id: string;
   orgId: string | null;
+  placeId?: string | null;
   kind: string | null;
   metadata: Record<string, unknown>;
 }
@@ -33,11 +34,12 @@ export function createStandingJoinCode(auth: AuthClient, input: StandingJoinTarg
 
 export function communityJoinCode(node: JoinCodeCommunity): string | null {
   if (hasJoinCode(node.metadata)) return (node.metadata as { joinCodeId: string }).joinCodeId;
-  if (node.orgId && node.kind !== PLATFORM_NODE_KIND) {
+  if ((node.orgId || node.placeId) && node.kind !== PLATFORM_NODE_KIND) {
     Effect.runSync(
-      Effect.logError("[JoinCode] community has an organization but no join code", {
+      Effect.logError("[JoinCode] community has no join code", {
         nodeId: node.id,
         orgId: node.orgId,
+        placeId: node.placeId ?? null,
       }),
     );
   }

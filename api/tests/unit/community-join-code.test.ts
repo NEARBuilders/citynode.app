@@ -40,6 +40,20 @@ describe("communityJoinCode", () => {
     expect(output).toContain("no join code");
   });
 
+  it("logs a community on a place that lost its organization link", () => {
+    const logged = captureLogs();
+    expect(
+      communityJoinCode({
+        id: "node-chicago",
+        orgId: null,
+        placeId: "place-chicago",
+        kind: "city",
+        metadata: {},
+      }),
+    ).toBeNull();
+    expect(logged.join("\n")).toContain("node-chicago");
+  });
+
   it("stays quiet for nodes that are not joinable communities", () => {
     const logged = captureLogs();
     expect(
