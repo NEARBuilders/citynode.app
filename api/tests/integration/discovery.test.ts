@@ -471,12 +471,13 @@ it("limits curation grants, expires features and privately moderates visitor rep
     reason: "Incorrect official link",
     token: crypto.randomUUID(),
   });
-  expect((await growth.getDiscoveryStudio()).reports).toEqual([]);
-  const studio = await admin.getDiscoveryStudio();
-  const report = studio.reports.find((r) => r.targetId === node.id)!;
-  expect(report.reason).toBe("Incorrect official link");
+  expect((await growth.getDiscoveryStudio()).openReports).toBe(0);
+  await expect(growth.listDiscoveryReportQueue({})).rejects.toMatchObject({ code: "FORBIDDEN" });
+  const [report] = (await admin.listDiscoveryReports({ resolved: false, targetId: node.id }))
+    .reports;
+  expect(report!.reason).toBe("Incorrect official link");
   await admin.moderateDiscoveryReport({
-    reportId: report.id,
+    reportId: report!.id,
     action: "unpublish",
     note: "Verified",
   });
@@ -543,7 +544,7 @@ it("counts opted-in public visits once and restricts aggregate reports", async (
 it("enforces a server-side report budget even when anonymous tokens rotate", async () => {
   const { node, editor, publicClient } = await fixture();
   await editor.saveDiscoveryProfile({ nodeId: node.id, ...profile });
-  for (let index = 0; index < 20; index++)
+  for (let index = 0; index < 3; index++)
     await publicClient.reportDiscoveryContent({
       targetId: node.id,
       kind: "profile",
@@ -557,7 +558,7 @@ it("enforces a server-side report budget even when anonymous tokens rotate", asy
       reason: "Another report",
       token: crypto.randomUUID(),
     }),
-  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
 });
 
 it("counts upcoming and past published events per community for platform admins only", async () => {

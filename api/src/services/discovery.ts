@@ -1,15 +1,18 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { ORPCError } from "@orpc/server";
 import {
   type AnyColumn,
   and,
+  asc,
   desc,
   eq,
+  getTableColumns,
   gte,
   inArray,
   isNotNull,
   isNull,
   lt,
+  lte,
   ne,
   notExists,
   or,
@@ -43,6 +46,7 @@ import type {
   MonthlyReportStats,
   NodeActivity,
   PublicActivity,
+  ReportPage,
   StoredDiscoveryProfile,
 } from "../discovery-contract";
 import { EVENT_REPORT_FORM_VERSION } from "../discovery-contract";
@@ -285,7 +289,36 @@ export interface DiscoveryConfig {
   lumaKeys?: string;
   lumaMainCalendarId?: string;
   lumaWebhookSecrets?: string;
+  reportSenderSecret?: string;
 }
+
+export interface ReportSender {
+  network: string | null;
+  userId: string | null;
+}
+
+const REPORT_PREVIEW_SIZE = 5;
+
+const presentReport = ({
+  token: _token,
+  senderNetwork: _network,
+  senderUser: _user,
+  ...report
+}: typeof discoveryReports.$inferSelect) => ({
+  ...report,
+  createdAt: report.createdAt.toISOString(),
+});
+
+function pageOf<T>(rows: T[], { cursor, limit }: ReportPage) {
+  return {
+    rows: rows.slice(0, limit),
+    nextCursor: rows.length > limit ? String(Number(cursor ?? 0) + limit) : null,
+  };
+}
+
+const REPORT_WINDOW_MS = 60 * 60_000;
+const REPORTS_PER_SENDER = 20;
+const REPORTS_PER_SENDER_PER_TARGET = 3;
 
 const PLACE_TREE_TTL_MS = 5 * 60_000;
 const PLACE_MATCHER_TTL_MS = 10 * 60_000;
@@ -297,6 +330,9 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
     .split(",")
     .map((secret) => secret.trim())
     .filter(Boolean);
+  const reportSenderKey = config.reportSenderSecret || randomBytes(32);
+  const hashSender = (sender: string) =>
+    createHmac("sha256", reportSenderKey).update(`discovery-report-sender:${sender}`).digest("hex");
 
   const query = <T>(run: () => Promise<T>): DiscoveryEffect<T> =>
     Effect.tryPromise({ try: run, catch: toOrpcError });
@@ -1729,9 +1765,12 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
     studio: Effect.fn("DiscoveryService.studio")(function* (context: AuthContext) {
       yield* requireCurator(context);
       const isAdmin = context.user?.role === "admin";
-      const reports = isAdmin
+      const [open] = isAdmin
         ? yield* query(() =>
-            db.select().from(discoveryReports).orderBy(desc(discoveryReports.createdAt)).limit(200),
+            db
+              .select({ count: sql<number>`count(*)::int` })
+              .from(discoveryReports)
+              .where(eq(discoveryReports.resolved, false)),
           )
         : [];
       const curators = isAdmin ? yield* query(() => db.select().from(discoveryCurators)) : [];
@@ -1739,11 +1778,92 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
         isAdmin,
         nodes: yield* list({}),
         curators: curators.map((r) => r.userId),
-        reports: reports.map(({ token: _token, ...r }) => ({
-          ...r,
-          createdAt: r.createdAt.toISOString(),
-        })),
+        openReports: open?.count ?? 0,
       };
+    }),
+    reportQueue: Effect.fn("DiscoveryService.reportQueue")(function* (
+      input: ReportPage,
+      context: AuthContext,
+    ) {
+      yield* requireAdmin(context);
+      const open = eq(discoveryReports.resolved, false);
+      const { rows: groups, nextCursor } = pageOf(
+        yield* query(() =>
+          db
+            .select({
+              targetId: discoveryReports.targetId,
+              kind: discoveryReports.kind,
+              count: sql<number>`count(*)::int`,
+            })
+            .from(discoveryReports)
+            .where(open)
+            .groupBy(discoveryReports.targetId, discoveryReports.kind)
+            .orderBy(
+              sql`min(${discoveryReports.createdAt})`,
+              discoveryReports.targetId,
+              discoveryReports.kind,
+            )
+            .limit(input.limit + 1)
+            .offset(Number(input.cursor ?? 0)),
+        ),
+        input,
+      );
+      if (groups.length === 0) return { groups: [], nextCursor };
+      const ranked = db
+        .select({
+          ...getTableColumns(discoveryReports),
+          rank: sql<number>`row_number() over (partition by ${discoveryReports.targetId}, ${discoveryReports.kind} order by ${discoveryReports.createdAt}, ${discoveryReports.id})`.as(
+            "rank",
+          ),
+        })
+        .from(discoveryReports)
+        .where(
+          and(
+            open,
+            inArray(
+              discoveryReports.targetId,
+              groups.map(({ targetId }) => targetId),
+            ),
+          ),
+        )
+        .as("ranked");
+      const previews = yield* query(() =>
+        db.select().from(ranked).where(lte(ranked.rank, REPORT_PREVIEW_SIZE)).orderBy(ranked.rank),
+      );
+      return {
+        groups: groups.map((group) => ({
+          ...group,
+          reports: previews
+            .filter((row) => row.targetId === group.targetId && row.kind === group.kind)
+            .map(({ rank: _rank, ...row }) => presentReport(row)),
+        })),
+        nextCursor,
+      };
+    }),
+    reports: Effect.fn("DiscoveryService.reports")(function* (
+      input: ReportPage & { resolved: boolean; targetId?: string },
+      context: AuthContext,
+    ) {
+      yield* requireAdmin(context);
+      const direction = input.resolved ? desc : asc;
+      const { rows, nextCursor } = pageOf(
+        yield* query(() =>
+          db
+            .select()
+            .from(discoveryReports)
+            .where(
+              and(
+                eq(discoveryReports.resolved, input.resolved),
+                input.targetId ? eq(discoveryReports.targetId, input.targetId) : undefined,
+              ),
+            )
+            .orderBy(direction(discoveryReports.createdAt), direction(discoveryReports.id))
+            .limit(input.limit + 1)
+            .offset(Number(input.cursor ?? 0)),
+        ),
+        input,
+      );
+      return { reports: rows.map(presentReport), nextCursor };
     }),
     setCurator: Effect.fn("DiscoveryService.setCurator")(function* (
       input: { userId: string; enabled: boolean },
@@ -1786,42 +1906,70 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
       );
       return { success: true };
     }),
-    report: Effect.fn("DiscoveryService.report")(function* (input: {
-      targetId: string;
-      kind: "profile" | "activity";
-      reason: string;
-      token: string;
-    }) {
-      const activity = input.kind === "activity" ? yield* publicActivity(input.targetId) : null;
-      const lockId = input.kind === "profile" ? input.targetId : (activity?.ownerNodeId ?? null);
-      if (input.kind === "profile" ? !(yield* eligibleProfile(input.targetId)) : !activity) {
+    report: Effect.fn("DiscoveryService.report")(function* (
+      input: {
+        targetId: string;
+        kind: "profile" | "activity";
+        reason: string;
+        token: string;
+      },
+      sender: ReportSender,
+    ) {
+      const visible =
+        input.kind === "profile"
+          ? yield* eligibleProfile(input.targetId)
+          : yield* publicActivity(input.targetId);
+      if (!visible) {
         return yield* Effect.fail(new ORPCError("NOT_FOUND"));
       }
+      const since = new Date((yield* Clock.currentTimeMillis) - REPORT_WINDOW_MS);
+      const senderNetwork = hashSender(`network:${sender.network ?? "unknown"}`);
+      const senderUser = sender.userId ? hashSender(`user:${sender.userId}`) : null;
+      const senders = [
+        { column: discoveryReports.senderNetwork, hash: senderNetwork },
+        ...(senderUser ? [{ column: discoveryReports.senderUser, hash: senderUser }] : []),
+      ];
+      yield* query(() =>
+        db
+          .update(discoveryReports)
+          .set({ senderNetwork: null, senderUser: null })
+          .where(
+            and(isNotNull(discoveryReports.senderNetwork), lt(discoveryReports.createdAt, since)),
+          ),
+      );
       yield* query(() =>
         db.transaction(async (tx) => {
-          if (lockId)
-            await tx.select({ id: nodes.id }).from(nodes).where(eq(nodes.id, lockId)).for("update");
-          else
-            await tx
-              .select({ id: discoveryActivities.id })
-              .from(discoveryActivities)
-              .where(eq(discoveryActivities.id, input.targetId))
-              .for("update");
-          const recent = await tx
+          for (const hash of senders.map(({ hash }) => hash).sort())
+            await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${hash}, 0))`);
+          const [sent] = await tx
             .select({ id: discoveryReports.id })
             .from(discoveryReports)
             .where(
               and(
+                eq(discoveryReports.token, input.token),
                 eq(discoveryReports.targetId, input.targetId),
-                gte(discoveryReports.createdAt, new Date(Date.now() - 3600000)),
               ),
+            );
+          if (sent) return;
+          for (const { column, hash } of senders) {
+            const recent = await tx
+              .select({ targetId: discoveryReports.targetId })
+              .from(discoveryReports)
+              .where(and(eq(column, hash), gte(discoveryReports.createdAt, since)))
+              .limit(REPORTS_PER_SENDER);
+            if (
+              recent.length >= REPORTS_PER_SENDER ||
+              recent.filter(({ targetId }) => targetId === input.targetId).length >=
+                REPORTS_PER_SENDER_PER_TARGET
             )
-            .limit(20);
-          if (recent.length >= 20)
-            throw new ORPCError("BAD_REQUEST", {
-              message: "This content has already received many reports. Please try again later.",
-            });
-          await tx.insert(discoveryReports).values(input).onConflictDoNothing();
+              throw new ORPCError("TOO_MANY_REQUESTS", {
+                message: "You've sent several reports recently. Please try again later.",
+              });
+          }
+          await tx
+            .insert(discoveryReports)
+            .values({ ...input, senderNetwork, senderUser })
+            .onConflictDoNothing();
         }),
       );
       return { success: true };

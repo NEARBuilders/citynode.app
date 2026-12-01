@@ -1301,6 +1301,12 @@ export const commonMessages = createMessageCatalogs(["en", "es", "fr", "zh"], {
     "Votre session a expiré. Reconnectez-vous.",
     "你的会话已过期，请重新登录。",
   ],
+  "error.tooManyRequests": [
+    "Too many requests. Please try again later.",
+    "Demasiadas solicitudes. Inténtalo de nuevo más tarde.",
+    "Trop de demandes. Réessayez plus tard.",
+    "请求过于频繁，请稍后重试。",
+  ],
   "error.title": [
     "Something went wrong",
     "Algo salió mal",
@@ -1659,6 +1665,24 @@ export const commonMessages = createMessageCatalogs(["en", "es", "fr", "zh"], {
   ],
   "reports.caughtUp": ["You're all caught up", "Todo al día", "Tout est à jour", "已处理完毕"],
   "reports.community": ["Community page", "Página de comunidad", "Page de communauté", "社区页面"],
+  "reports.count": [
+    "{count, plural, one {# report} other {# reports}}",
+    "{count, plural, one {# informe} other {# informes}}",
+    "{count, plural, one {# signalement} other {# signalements}}",
+    "{count, plural, other {# 条举报}}",
+  ],
+  "reports.queueLoadFailed": [
+    "Couldn't load reports.",
+    "No se pudieron cargar los informes.",
+    "Impossible de charger les signalements.",
+    "无法加载举报。",
+  ],
+  "reports.showAll": [
+    "Show all {count} reports",
+    "Ver los {count} informes",
+    "Voir les {count} signalements",
+    "查看全部 {count} 条举报",
+  ],
   "reports.emptyHint": [
     "New visitor reports show up here.",
     "Los nuevos informes de visitantes aparecen aquí.",
