@@ -15,6 +15,7 @@ import {
   repairCommunityJoinForAdmin,
   scheduleCommunityJoinCodeBackfill,
 } from "./lib/community-join-code";
+import { communityTakesNewMembers } from "./lib/community-joinable";
 import { ContextSchema } from "./lib/context";
 import { MEMBER_PAGE_SIZE } from "./lib/member-pages";
 import {
@@ -2829,6 +2830,17 @@ export default createPlugin.withPlugins<PluginsClient>()({
             }),
           );
         }
+        const tenant = node.tenantId
+          ? yield* services.tenants.resolveTenantById(node.tenantId)
+          : null;
+        if (!communityTakesNewMembers(tenant)) {
+          return yield* Effect.fail(
+            errors.CONFLICT({
+              message: "This community isn't taking new members right now",
+              data: { resource: "community" },
+            }),
+          );
+        }
         const userId = context.userId ?? context.user?.id;
         if (!userId) {
           return yield* Effect.fail(
@@ -2920,7 +2932,7 @@ export default createPlugin.withPlugins<PluginsClient>()({
           : null;
         const memberOf = new Set(context.organizations?.map((organization) => organization.id));
         return {
-          joinable: !!node.placeId && !!joinCode && (!tenant || tenant.status === "active"),
+          joinable: !!node.placeId && !!joinCode && communityTakesNewMembers(tenant),
           member: [node.orgId, tenant?.orgId].some((id) => !!id && memberOf.has(id)),
         };
       }),
