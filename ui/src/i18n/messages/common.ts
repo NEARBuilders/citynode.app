@@ -1184,6 +1184,19 @@ export const commonMessages = createMessageCatalogs(["en", "es", "fr", "zh"], {
     "Le staking va aux validateurs de cette communauté.",
     "质押将分配给此社区的验证节点。",
   ],
+  "dashboard.linkNear": [
+    "Get your NEAR account",
+    "Obtén tu cuenta de NEAR",
+    "Obtenez votre compte NEAR",
+    "获取你的 NEAR 账户",
+  ],
+  "dashboard.linkNearAction": ["Set up", "Configurar", "Configurer", "去设置"],
+  "dashboard.linkNearHint": [
+    "Create one from a passkey or link a wallet you already have. Staking and DAO actions need it.",
+    "Crea una con una llave de acceso o vincula una cartera que ya tengas. La necesitas para hacer stake y actuar en la DAO.",
+    "Créez-en un avec une clé d'accès ou associez un portefeuille existant. Il est nécessaire pour le staking et les actions de la DAO.",
+    "用通行密钥创建一个，或关联你已有的钱包。质押和 DAO 操作都需要它。",
+  ],
   "dashboard.makeOfficial": [
     "Make a community official",
     "Oficializar una comunidad",

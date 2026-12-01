@@ -174,6 +174,16 @@ function StakeAction({
           {connectingWallet ? translate("wallet.connecting") : translate("wallet.connect")}
         </Button>
         <p className="text-sm text-muted-foreground">{translate("stake.connectHint")}</p>
+        <Button
+          variant="link"
+          size="sm"
+          className="self-start px-0"
+          nativeButton={false}
+          render={<Link to={pluginPath("/settings/auth-methods")} />}
+          data-testid="stake.set-up-near"
+        >
+          {translate("stake.noNearAccount")}
+        </Button>
       </div>
     );
   }

@@ -74,6 +74,9 @@ export default App({
         github: {},
         google: {},
       },
+      email: {
+        from: "City Nodes <noreply@citynode.app>",
+      },
       siwn: {
         recipients: {
           mainnet: "v1.citynode.near",

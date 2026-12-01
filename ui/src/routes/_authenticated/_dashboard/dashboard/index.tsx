@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import { readSessionNearAccountId } from "better-near-auth/react";
 import {
   type Passkey,
   type SessionData,
@@ -179,7 +180,7 @@ function Home() {
     {
       isAnonymous: user?.isAnonymous ?? false,
       hasPasskey: (passkeys.data?.length ?? 0) > 0,
-      hasNear: !!nearAccountId,
+      hasNear: !!nearAccountId || !!readSessionNearAccountId({ data: session }),
       membership: membership.status === "unknown" && community ? "active" : membership.status,
       communityCount: membership.status === "choose" ? membership.count : 0,
       community,
