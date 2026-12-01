@@ -44,6 +44,12 @@ export const metadataMessages = createMessageCatalogs(["en", "es", "fr", "zh"], 
     "{name} sur CityNode : événements, communautés locales et pools de staking.",
     "CityNode 上的 {name}：活动、本地社区和质押池。",
   ],
+  "meta.communityDocsDescription": [
+    "Docs published by {name} on CityNode.",
+    "Documentación publicada por {name} en CityNode.",
+    "Documentation publiée par {name} sur CityNode.",
+    "{name} 在 CityNode 上发布的文档。",
+  ],
   "meta.exploreDescription": [
     "Find a CityNode community near you and see what's coming up.",
     "Encuentra una comunidad CityNode cerca de ti y descubre sus próximos eventos.",

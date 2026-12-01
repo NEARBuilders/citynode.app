@@ -6,6 +6,7 @@ import { mkdirSync, openSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { installCommunityDocsFixtures } from "./community-docs-fixtures.mjs";
 import { killStalePorts } from "./kill-stale-ports.mjs";
 import { computeRegressionEnv, findRepoRoot, regressionStackOptions } from "./regression-env.mjs";
 
@@ -74,6 +75,17 @@ const regressionEnv = computeRegressionEnv({ repoRoot: root });
 const spec = regressionStackOptions(regressionEnv, mode);
 await waitForDatabases(regressionEnv.dbUrls);
 killStalePorts(regressionEnv.stalePorts);
+
+// Community docs are bundled at build time, so the test-only pages must be on
+// disk before the UI builds and are removed again when this wrapper exits.
+let docsFixtures;
+try {
+  docsFixtures = installCommunityDocsFixtures({ repoRoot: root, log });
+} catch (error) {
+  console.error(`[start-stack] ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+}
+process.on("exit", docsFixtures.cleanup);
 
 log(`starting ${mode} stack on port ${regressionEnv.basePort} with test databases`);
 // Stack output goes to a file, not stdio: playwright pipes the webServer's

@@ -20,6 +20,7 @@ import { NodeDirectorySkeleton } from "@/components/node-directory-skeleton";
 import { NodeStakeSection } from "@/components/node-stake-section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { resolveAppLocale, translateAppMessage, useAppTranslation } from "@/i18n/runtime";
+import { communityHasPages } from "@/lib/community-docs";
 import { nodeKindLabel } from "@/lib/node-kind";
 import { pageTitle } from "@/lib/page-title";
 import { nodeMemberCountQueryOptions } from "@/lib/queries/member-directory";
@@ -249,6 +250,21 @@ function NodePage() {
                 }
               >
                 {translate("daoProposals.title")}
+              </Button>
+            )}
+            {communityHasPages(node.id) && (
+              <Button
+                variant="outline"
+                nativeButton={false}
+                render={
+                  <Link
+                    to="/n/$slug/docs"
+                    params={{ slug: node.slug }}
+                    data-testid="node-page.docs"
+                  />
+                }
+              >
+                {translate("docs.nav.label")}
               </Button>
             )}
             <CommunityPageButtons nodeId={node.id} nodeName={node.name} actions={pageActions} />

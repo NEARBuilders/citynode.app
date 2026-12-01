@@ -64,13 +64,13 @@ export function collidingGuideSlugs(filenames: string[]): string[] {
   ];
 }
 
-function titleFromMarkdown(markdown: string, fallback: string): string {
+export function titleFromMarkdown(markdown: string, fallback: string): string {
   const match = /^\s*#{1,6}\s+(.+)$/m.exec(markdown);
   const title = match?.[1]?.trim();
   return title || fallback;
 }
 
-function descriptionFromMarkdown(markdown: string, fallback: string): string {
+export function descriptionFromMarkdown(markdown: string, fallback: string): string {
   for (const line of markdown.split("\n")) {
     const text = line.trim();
     if (!text || text.startsWith("#") || text.startsWith("```") || text.startsWith(">")) continue;
@@ -80,11 +80,11 @@ function descriptionFromMarkdown(markdown: string, fallback: string): string {
   return fallback;
 }
 
-function stripLeadingHeading(markdown: string): string {
+export function stripLeadingHeading(markdown: string): string {
   return markdown.replace(/^\s*#{1,6}\s+[^\n]+\n*/, "").trimStart();
 }
 
-function humanizeSlug(slug: string): string {
+export function humanizeSlug(slug: string): string {
   return slug
     .split("-")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))

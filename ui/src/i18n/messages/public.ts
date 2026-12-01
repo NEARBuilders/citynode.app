@@ -388,6 +388,36 @@ export const publicMessages = createMessageCatalogs(["en", "es", "fr", "zh"], {
     "Où vous vous retrouvez",
     "聚会地点",
   ],
+  "communityDocs.back": [
+    "Back to {community}",
+    "Volver a {community}",
+    "Retour à {community}",
+    "返回 {community}",
+  ],
+  "communityDocs.backToCommunity": [
+    "Back to the community",
+    "Volver a la comunidad",
+    "Retour à la communauté",
+    "返回社区",
+  ],
+  "communityDocs.backToDocs": [
+    "All docs",
+    "Toda la documentación",
+    "Toute la documentation",
+    "全部文档",
+  ],
+  "communityDocs.description": [
+    "Pages {name} has published about how it runs and how to get involved.",
+    "Páginas que {name} ha publicado sobre cómo funciona y cómo participar.",
+    "Pages publiées par {name} sur son fonctionnement et la façon de participer.",
+    "{name} 发布的关于其运作方式和参与方式的页面。",
+  ],
+  "communityDocs.pageNotFound": [
+    "Page not found",
+    "Página no encontrada",
+    "Page introuvable",
+    "页面不存在",
+  ],
   "join.backToCommunity": ["Back to {name}", "Volver a {name}", "Retour à {name}", "返回{name}"],
   "join.checkingSession": [
     "Checking your session…",
