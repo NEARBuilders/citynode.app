@@ -29,7 +29,8 @@ import {
 } from "@/components/ui/item";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClientValue } from "@/hooks";
-import { appErrorMessage } from "@/i18n/error-message";
+import type { AppTranslator } from "@/i18n/catalogs";
+import { appErrorMessage, isConflictError } from "@/i18n/error-message";
 import { useAppLocale, useAppTranslation } from "@/i18n/runtime";
 import { formatRemaining, onboardingCodeState } from "@/lib/onboarding-codes";
 
@@ -55,6 +56,12 @@ export function parseMaxJoins(value: string): number | undefined {
   return Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, 500) : undefined;
 }
 
+function stationErrorMessage(error: unknown, translate: AppTranslator) {
+  return isConflictError(error)
+    ? translate("station.communityPaused")
+    : appErrorMessage(error, translate, "station.startError");
+}
+
 function useStationMutation<Variables>(
   organizationId: string | null | undefined,
   mutationFn: (variables: Variables) => Promise<{ id: string }>,
@@ -70,7 +77,7 @@ function useStationMutation<Variables>(
         params: { codeId: code.id },
         search: { org: organizationId ?? undefined, from: location.href },
       }),
-    onError: (error: Error) => toast.error(appErrorMessage(error, translate, "station.startError")),
+    onError: (error: Error) => toast.error(stationErrorMessage(error, translate)),
   });
 }
 
@@ -150,11 +157,13 @@ function StationRow({
   code,
   organizationId,
   primary,
+  canOpen,
   onRevoke,
 }: {
   code: OnboardingCode;
   organizationId: string;
   primary: boolean;
+  canOpen: boolean;
   onRevoke: () => void;
 }) {
   const translate = useAppTranslation();
@@ -186,21 +195,23 @@ function StationRow({
         </ItemDescription>
       </ItemContent>
       <ItemActions>
-        <Button
-          size="sm"
-          variant={primary ? "default" : "outline"}
-          nativeButton={false}
-          render={
-            <Link
-              to="/onboarding/station/$codeId"
-              params={{ codeId: code.id }}
-              search={{ org: organizationId, from: location.href }}
-            />
-          }
-          data-testid={`community-onboarding.open-station-${code.id}`}
-        >
-          {translate("org.openStation")}
-        </Button>
+        {canOpen && (
+          <Button
+            size="sm"
+            variant={primary ? "default" : "outline"}
+            nativeButton={false}
+            render={
+              <Link
+                to="/onboarding/station/$codeId"
+                params={{ codeId: code.id }}
+                search={{ org: organizationId, from: location.href }}
+              />
+            }
+            data-testid={`community-onboarding.open-station-${code.id}`}
+          >
+            {translate("org.openStation")}
+          </Button>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
@@ -314,9 +325,11 @@ function PastCheckInRow({
 export function EventOnboardingPanel({
   nodeId,
   organizationId,
+  stationsOpen = true,
 }: {
   nodeId: string;
   organizationId: string | null;
+  stationsOpen?: boolean;
 }) {
   const translate = useAppTranslation();
   const api = useApiClient();
@@ -374,6 +387,7 @@ export function EventOnboardingPanel({
                 code={code}
                 organizationId={organizationId ?? ""}
                 primary={index === 0}
+                canOpen={stationsOpen}
                 onRevoke={() => setRevoking(code)}
               />
             ))}
@@ -386,7 +400,7 @@ export function EventOnboardingPanel({
           title={translate("community.upcoming")}
           description={translate("station.description")}
           action={
-            events.length > 0 ? (
+            stationsOpen && events.length > 0 ? (
               <Field orientation="horizontal" className="w-auto">
                 <FieldLabel htmlFor="discovery-onboarding-max-joins">
                   {translate("station.maxJoins")}
@@ -404,7 +418,11 @@ export function EventOnboardingPanel({
             ) : null
           }
         />
-        {activities.isPending ? (
+        {!stationsOpen ? (
+          <p className="text-sm text-muted-foreground" data-testid="discovery-stations-paused">
+            {translate("station.communityPaused")}
+          </p>
+        ) : activities.isPending ? (
           <Skeleton className="h-20 w-full" />
         ) : activities.isError ? (
           <p role="alert" className="text-sm text-muted-foreground">
@@ -473,7 +491,7 @@ export function EventOnboardingPanel({
             className="text-sm text-destructive"
             data-testid="discovery-start-onboarding-error"
           >
-            {appErrorMessage(start.error, translate, "station.startError")}
+            {stationErrorMessage(start.error, translate)}
           </p>
         )}
       </section>

@@ -6,16 +6,23 @@ export function EventsEditor({
   canOnboard,
   canManage = true,
   showMapStatus = true,
+  stationsOpen = true,
 }: {
   nodeId: string;
   canOnboard?: boolean;
   canManage?: boolean;
   showMapStatus?: boolean;
+  stationsOpen?: boolean;
 }) {
   return (
     <div className="flex flex-col gap-8">
       {showMapStatus && <CommunityMapStatus nodeId={nodeId} testId="content-map-status" />}
-      <ActivityEditor nodeId={nodeId} canPost={canManage} canOnboard={canOnboard} />
+      <ActivityEditor
+        nodeId={nodeId}
+        canPost={canManage}
+        canOnboard={canOnboard}
+        stationsOpen={stationsOpen}
+      />
     </div>
   );
 }

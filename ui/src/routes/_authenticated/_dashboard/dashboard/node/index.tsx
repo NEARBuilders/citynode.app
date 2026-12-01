@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/item";
 import { useAppTranslation } from "@/i18n/runtime";
 import { type EventTitleLink, eventTitleLink, eventVisibility } from "@/lib/event-visibility";
+import { communityRunsStations } from "@/lib/onboarding-codes";
 import { presentationLabel } from "@/lib/presentation-label";
 import { onboardingRedemptionsQueryOptions } from "@/lib/queries/onboarding-joins";
 import { resolveTeamAccountId, resolveTeamStakeTarget } from "@/lib/queries/stake-pool";
@@ -345,6 +346,7 @@ function NodeOverview() {
           nodeId={selectedNode.id}
           tenantId={tenant?.id ?? null}
           showPayouts={showTeamStake}
+          stationsOpen={communityRunsStations(tenant)}
         />
       )}
 
@@ -403,7 +405,7 @@ function NodeOverview() {
                     {event.venue ? ` · ${event.venue}` : ""}
                   </ItemDescription>
                 </ItemContent>
-                {canOrganize && (
+                {canOrganize && communityRunsStations(tenant) && (
                   <ItemActions>
                     <OpenEventStationButton event={event} organizationId={orgId} />
                   </ItemActions>

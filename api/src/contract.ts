@@ -1282,7 +1282,7 @@ export const contract = oc.router({
       }),
     )
     .output(EventOnboardingCodeSchema)
-    .errors({ UNAUTHORIZED, FORBIDDEN, NOT_FOUND, BAD_REQUEST }),
+    .errors({ UNAUTHORIZED, FORBIDDEN, NOT_FOUND, BAD_REQUEST, CONFLICT }),
 
   uploadStorageBundle: oc
     .route({ method: "POST", path: "/storage/bundles" })

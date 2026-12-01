@@ -39,7 +39,11 @@ import {
 import type { AppTranslator } from "@/i18n/catalogs";
 import { appErrorMessage } from "@/i18n/error-message";
 import { translateEnglishAppMessage, useAppLocale, useAppTranslation } from "@/i18n/runtime";
-import { formatRemaining, onboardingCodeState } from "@/lib/onboarding-codes";
+import {
+  communityRunsStations,
+  formatRemaining,
+  onboardingCodeState,
+} from "@/lib/onboarding-codes";
 import { tenantNodesQueryOptions } from "@/lib/queries/nodes";
 import { tenantByOrgQueryOptions } from "@/lib/queries/tenants";
 
@@ -107,6 +111,13 @@ function StartStation({
     return (
       <p role="alert" className="text-sm text-muted-foreground" data-testid="onboard.events-error">
         {translate("station.eventLoadError")}
+      </p>
+    );
+  }
+  if (!communityRunsStations(tenant.data)) {
+    return (
+      <p className="text-sm text-muted-foreground" data-testid="onboard.stations-paused">
+        {translate("station.communityPaused")}
       </p>
     );
   }
@@ -215,6 +226,9 @@ export function OnboardingTab({
   const location = useLocation();
   const [selectedCodeId, setSelectedCodeId] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
+  const stationsOpen = communityRunsStations(
+    useQuery({ ...tenantByOrgQueryOptions(apiClient, orgId), enabled: !!orgId }).data,
+  );
 
   const codes =
     useQuery({
@@ -310,19 +324,21 @@ export function OnboardingTab({
             )}
             {onboardingCodeState(selectedCode) === "active" && (
               <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  nativeButton={false}
-                  render={
-                    <Link
-                      to="/onboarding/station/$codeId"
-                      params={{ codeId: selectedCode.id }}
-                      search={{ org: orgId, from: location.href }}
-                    />
-                  }
-                >
-                  {translate("org.openStation")}
-                </Button>
+                {stationsOpen && (
+                  <Button
+                    size="sm"
+                    nativeButton={false}
+                    render={
+                      <Link
+                        to="/onboarding/station/$codeId"
+                        params={{ codeId: selectedCode.id }}
+                        search={{ org: orgId, from: location.href }}
+                      />
+                    }
+                  >
+                    {translate("org.openStation")}
+                  </Button>
+                )}
                 <Button
                   type="button"
                   variant="ghost"
@@ -371,7 +387,7 @@ export function OnboardingTab({
                     >
                       {stateLabel(code, translate)}
                     </Badge>
-                    {state === "active" && (
+                    {state === "active" && stationsOpen && (
                       <Button
                         variant="outline"
                         size="sm"

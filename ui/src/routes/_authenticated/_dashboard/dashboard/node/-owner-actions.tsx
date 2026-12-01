@@ -23,10 +23,12 @@ export function OwnerActions({
   nodeId,
   tenantId,
   showPayouts,
+  stationsOpen = true,
 }: {
   nodeId: string;
   tenantId: string | null;
   showPayouts: boolean;
+  stationsOpen?: boolean;
 }) {
   const translate = useAppTranslation();
   const actions: OwnerAction[] = [
@@ -37,13 +39,23 @@ export function OwnerActions({
       description: translate("ownerActions.eventHint"),
       link: <Link to="/nodes/$nodeId/events/new" params={{ nodeId }} />,
     },
-    {
-      id: "qr",
-      icon: QrCodeIcon,
-      title: translate("ownerActions.qr"),
-      description: translate("ownerActions.qrHint"),
-      link: <Link to="/nodes/$nodeId/content" params={{ nodeId }} search={{ tab: "onboarding" }} />,
-    },
+    ...(stationsOpen
+      ? [
+          {
+            id: "qr",
+            icon: QrCodeIcon,
+            title: translate("ownerActions.qr"),
+            description: translate("ownerActions.qrHint"),
+            link: (
+              <Link
+                to="/nodes/$nodeId/content"
+                params={{ nodeId }}
+                search={{ tab: "onboarding" }}
+              />
+            ),
+          },
+        ]
+      : []),
     ...(tenantId
       ? [
           {
