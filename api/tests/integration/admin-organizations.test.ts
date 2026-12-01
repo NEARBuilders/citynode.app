@@ -235,6 +235,7 @@ beforeEach(() => {
     member("stray-user.near", "member"),
   ]);
   addOrganization("org-site-only", [member("tenant-owner", "owner")]);
+  addOrganization("org-gone", [member("gone-owner", "owner")]);
   addOrganization("org-site-pending", [
     member("pending-owner", "owner"),
     member("pending-helper", "member"),
@@ -276,7 +277,7 @@ describe("admin organization audit", () => {
     const admin = await getPluginClient(adminContext);
     const { organizations: listed, total } = await admin.getAdminOrganizations({});
 
-    expect(total).toBe(6);
+    expect(total).toBe(7);
     expect(listed.map((organization) => organization.id)).not.toContain("org-personal");
     expect(listed.map((organization) => organization.id)).not.toContain("uid-legacy.near");
     const byId = new Map(listed.map((organization) => [organization.id, organization]));
@@ -471,6 +472,30 @@ describe("admin organization audit", () => {
         "uid-legacy.near",
       ]),
     );
+  });
+
+  it("deletes the organization of a community that was deleted", async () => {
+    const admin = await getPluginClient(adminContext);
+    const { node } = await activateTestNode({
+      slug: "gone-audit",
+      name: "Gone",
+      orgId: "org-gone",
+    });
+    await expect(
+      admin.deleteAdminOrganization({ organizationId: "org-gone" }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const communityAdmin = await getPluginClient(
+      orgContext("gone-admin", "org-gone", "admin", "admin"),
+    );
+    await communityAdmin.deleteNode({ nodeId: node.id });
+    const { organizations: listed } = await admin.getAdminOrganizations({});
+    expect(listed.find((organization) => organization.id === "org-gone")).toMatchObject({
+      community: null,
+      site: null,
+    });
+    expect(await admin.deleteAdminOrganization({ organizationId: "org-gone" })).toEqual({
+      success: true,
+    });
   });
 
   it("returns not found for an unknown organization", async () => {

@@ -27,6 +27,24 @@ describe("organizationLinks", () => {
   });
 });
 
+describe("archived community sites", () => {
+  it("doesn't count a deleted community's archived site as using the organization", () => {
+    const links = organizationLinks(
+      [],
+      [
+        {
+          id: "t1",
+          orgId: "org-1",
+          accountId: "archived-t1.v1.citynode.near",
+          status: "pending_deletion",
+          deletedAt: "2026-11-01T00:00:00Z",
+        },
+      ],
+    );
+    expect(links.get("org-1")?.site ?? null).toBeNull();
+  });
+});
+
 describe("organizationDeleteRefusal", () => {
   it("names a site pending deletion as still using the organization", () => {
     const links = organizationLinks(

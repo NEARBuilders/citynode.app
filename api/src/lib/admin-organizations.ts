@@ -1,3 +1,4 @@
+import { isArchivedCommunityTenantAccountId } from "../services/nodes";
 import { isPlatformOrganization } from "./platform-stations";
 
 export interface OrganizationCommunityLink {
@@ -55,6 +56,7 @@ export function organizationLinks(
   );
   for (const tenant of liveFirst) {
     if (!tenant.orgId) continue;
+    if (tenant.deletedAt && isArchivedCommunityTenantAccountId(tenant.accountId)) continue;
     const link = linkOf(tenant.orgId);
     link.site ??= { id: tenant.id, accountId: tenant.accountId, status: tenant.status };
   }
