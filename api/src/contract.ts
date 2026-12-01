@@ -581,6 +581,28 @@ const REPORT_CHANGED = {
   CONFLICT: { status: 409, message: "This report changed since it was read" },
 } as const;
 
+const AdminOrganizationSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string(),
+  status: z.string(),
+  createdAt: z.iso.datetime(),
+  memberCount: z.number().int(),
+  platform: z.boolean(),
+  community: z.object({ nodeId: z.string(), slug: z.string(), name: z.string() }).nullable(),
+  site: z.object({ id: z.string(), accountId: z.string(), status: z.string() }).nullable(),
+});
+
+const AdminOrganizationMembershipSchema = z.object({
+  role: z.string(),
+  user: z.object({ id: z.string(), name: z.string().nullable(), email: z.string().nullable() }),
+  organization: AdminOrganizationSchema,
+});
+
+const ORGANIZATION_IN_USE = {
+  CONFLICT: { status: 409, message: "This organization is still in use" },
+} as const;
+
 const TEAM_JOIN_CONFLICT = {
   CONFLICT: { status: 409, message: "This team request can't change any more" },
 } as const;
@@ -1520,6 +1542,54 @@ export const contract = oc.router({
     .input(z.object({ month: reportMonthSchema }))
     .output(AdminMonthlyReportsSchema)
     .errors({ UNAUTHORIZED, FORBIDDEN, BAD_REQUEST }),
+
+  getAdminOrganizations: oc
+    .route({
+      method: "GET",
+      path: "/admin/organizations",
+      summary: "List organizations with member counts and what uses each",
+      description:
+        "Platform admins only — every non-personal auth organization with its member count, the community (node) and site (tenant) linked to it, and whether it is the platform organization. Use it to find stray organizations that nothing uses.",
+    })
+    .input(z.object({ search: z.string().trim().max(100).optional() }))
+    .output(z.object({ organizations: z.array(AdminOrganizationSchema), total: z.number().int() }))
+    .errors({ UNAUTHORIZED, FORBIDDEN }),
+
+  getAdminUserOrganizations: oc
+    .route({
+      method: "GET",
+      path: "/admin/organizations/memberships",
+      summary: "Find every organization a user belongs to",
+      description:
+        "Platform admins only — finds the person by user id, email or name through the auth plugin, then lists their memberships in every non-personal organization. A NEAR account only matches through the email auth derives for a top-level account (alice.near → alice@near.email); people who linked NEAR later, or use a sub-account or implicit account, are found by user id or name.",
+    })
+    .input(z.object({ query: z.string().trim().min(2).max(200) }))
+    .output(z.object({ memberships: z.array(AdminOrganizationMembershipSchema) }))
+    .errors({ UNAUTHORIZED, FORBIDDEN, BAD_REQUEST }),
+
+  removeAdminOrganizationMember: oc
+    .route({
+      method: "POST",
+      path: "/admin/organizations/{organizationId}/members/remove",
+      summary: "Remove a user from an organization",
+      description:
+        "Platform admins only. The auth plugin refuses to remove an organization's only owner; delete the organization instead.",
+    })
+    .input(z.object({ organizationId: z.string().min(1), userId: z.string().min(1) }))
+    .output(z.object({ success: z.literal(true) }))
+    .errors({ UNAUTHORIZED, FORBIDDEN, NOT_FOUND, BAD_REQUEST }),
+
+  deleteAdminOrganization: oc
+    .route({
+      method: "POST",
+      path: "/admin/organizations/{organizationId}/delete",
+      summary: "Delete an organization nothing uses",
+      description:
+        "Platform admins only. Refused while a community (node) or a live site (tenant) still uses the organization, and for the platform organization and personal organizations. Delete the community first.",
+    })
+    .input(z.object({ organizationId: z.string().min(1) }))
+    .output(z.object({ success: z.literal(true) }))
+    .errors({ UNAUTHORIZED, FORBIDDEN, NOT_FOUND, ...ORGANIZATION_IN_USE }),
 
   reviewMonthlyReport: oc
     .route({

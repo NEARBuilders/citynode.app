@@ -123,6 +123,13 @@ export function createAdminChildren(t: AppTranslator, context: NavContext = {}):
           roleRequired: "admin",
         },
         {
+          icon: BuildingsIcon,
+          label: t("admin.orgs.nav"),
+          slug: "admin-organizations",
+          to: "/admin/organizations",
+          roleRequired: "admin",
+        },
+        {
           icon: LightningIcon,
           label: t("nav.relayer"),
           slug: "admin-relayer",
@@ -141,7 +148,13 @@ export function createAdminChildren(t: AppTranslator, context: NavContext = {}):
   ];
 }
 
-const PLATFORM_PATHS = ["/admin/stations", "/admin/tenants", "/admin/relayer", "/admin/system"];
+const PLATFORM_PATHS = [
+  "/admin/stations",
+  "/admin/tenants",
+  "/admin/organizations",
+  "/admin/relayer",
+  "/admin/system",
+];
 
 export function buildNavItems(
   context: NavContext = {},

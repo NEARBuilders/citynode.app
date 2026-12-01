@@ -105,6 +105,7 @@ describe("sidebar per persona", () => {
     expect(childSlugs(admin, "admin-platform")).toEqual([
       "admin-stations",
       "admin-tenants",
+      "admin-organizations",
       "admin-relayer",
       "admin-system",
     ]);
