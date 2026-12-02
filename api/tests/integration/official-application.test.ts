@@ -639,6 +639,30 @@ describe("Official Application approval", () => {
     });
   });
 
+  it("doesn't re-grant roles when another admin approves an already linked application again", async () => {
+    proposals.set("enugu", application("enugu", { applicantUserId: "enugu-applicant" }));
+    const admin = await getPluginClient(authedContext("reviewer", "admin"));
+    await admin.approveOfficialApplication({
+      proposalId: "prop-enugu",
+      entityId: "enugu",
+      expectedUpdatedAt: savedAt,
+    });
+    const approved = proposals.get("enugu")!;
+    orgs.get("org-enugu")!.roles.delete("enugu-applicant");
+    const other = await getPluginClient(authedContext("other-reviewer", "admin"));
+
+    await expect(
+      other.approveOfficialApplication({
+        proposalId: "prop-enugu",
+        entityId: "enugu",
+        expectedUpdatedAt: approved.updatedAt,
+      }),
+    ).resolves.toMatchObject({ daoAccountId: "enugu-test.sputnik-dao.testnet" });
+
+    expect(orgs.get("org-enugu")?.roles.has("enugu-applicant")).toBe(false);
+    expect(orgs.get("org-enugu")?.roles.has("other-reviewer")).toBe(false);
+  });
+
   it("refuses to finish linking an approved application when another DAO holds the community", async () => {
     proposals.set("lagos", {
       ...application("lagos"),

@@ -128,6 +128,7 @@ export async function linkOfficialDao(
     community: NodeRecord & { orgId: string };
     daoAccountId: string;
     reviewerUserId: string;
+    applicantUserId?: string;
   },
 ): Promise<OfficialDaoLink> {
   const organizationId = input.community.orgId;
@@ -139,6 +140,11 @@ export async function linkOfficialDao(
   if (linked.daoAccountId !== input.daoAccountId || linked.daoNetwork !== network) {
     await auth.linkDao({ organizationId, daoAccountId: input.daoAccountId, daoNetwork: network });
   }
+  await grantApplicantAdmin(auth, {
+    organizationId,
+    applicantUserId: input.applicantUserId,
+    reviewerUserId: input.reviewerUserId,
+  });
   await Effect.runPromise(
     deps.nodes.recordOfficialDao(input.community.id, {
       accountId: input.daoAccountId,
@@ -150,6 +156,20 @@ export async function linkOfficialDao(
     organizationId,
     daoAccountId: input.daoAccountId,
     network,
+  };
+}
+
+export function linkedOfficialDao(
+  community: NodeRecord & { orgId: string },
+  daoAccountId: string,
+): OfficialDaoLink | null {
+  const recorded = officialDaoOf(community);
+  if (recorded?.daoAccountId !== daoAccountId) return null;
+  return {
+    nodeId: community.id,
+    organizationId: community.orgId,
+    daoAccountId,
+    network: recorded.network,
   };
 }
 

@@ -18,7 +18,7 @@ import { ContextSchema } from "./lib/context";
 import { MEMBER_PAGE_SIZE } from "./lib/member-pages";
 import {
   assertOfficialDaoLinkable,
-  grantApplicantAdmin,
+  linkedOfficialDao,
   linkOfficialDao,
   officialDaoOf,
   parseOfficialApplication,
@@ -2492,16 +2492,22 @@ export default createPlugin.withPlugins<PluginsClient>()({
             try: () => parseOfficialApplication(proposal.payload, proposal.entityId),
             catch: failure("Could not read the application"),
           });
-          const community = yield* Effect.tryPromise({
-            try: async () => {
-              const resolved = await resolveApplicationCommunity(services, application);
-              await assertOfficialDaoLinkable(auth, {
+          const resolved = yield* Effect.tryPromise({
+            try: () => resolveApplicationCommunity(services, application),
+            catch: failure("Could not check the community"),
+          });
+          const alreadyLinked =
+            proposal.reviewStatus === "approved"
+              ? linkedOfficialDao(resolved, application.accountId)
+              : null;
+          if (alreadyLinked) return alreadyLinked;
+          yield* Effect.tryPromise({
+            try: () =>
+              assertOfficialDaoLinkable(auth, {
                 community: resolved,
                 daoAccountId: application.accountId,
                 reviewerUserId,
-              });
-              return resolved;
-            },
+              }),
             catch: failure("Could not check the community"),
           });
           if (proposal.reviewStatus === "pending") {
@@ -2516,30 +2522,25 @@ export default createPlugin.withPlugins<PluginsClient>()({
             });
           }
           const finishHint = "The application is approved. Approve it again to finish linking.";
-          const link = yield* Effect.tryPromise({
+          const conflictHint =
+            "The application is approved, but the community holds a different DAO. Resolve that by hand.";
+          return yield* Effect.tryPromise({
             try: () =>
               linkOfficialDao(services, auth, {
-                community,
+                community: resolved,
                 daoAccountId: application.accountId,
                 reviewerUserId,
+                applicantUserId: application.applicantUserId,
               }),
             catch: (error) =>
               error instanceof ORPCError
-                ? new ORPCError(error.code, { message: `${error.message}. ${finishHint}` })
+                ? new ORPCError(error.code, {
+                    message: `${error.message}. ${error.code === "CONFLICT" ? conflictHint : finishHint}`,
+                  })
                 : new ORPCError("INTERNAL_SERVER_ERROR", {
                     message: `Could not link the DAO to the community. ${finishHint}`,
                   }),
           });
-          yield* Effect.tryPromise({
-            try: () =>
-              grantApplicantAdmin(auth, {
-                organizationId: link.organizationId,
-                applicantUserId: application.applicantUserId,
-                reviewerUserId,
-              }),
-            catch: failure(`Could not make the applicant an admin. ${finishHint}`),
-          });
-          return link;
         }),
 
       listNodes: builder.listNodes.effect(function* ({ input, context }) {
