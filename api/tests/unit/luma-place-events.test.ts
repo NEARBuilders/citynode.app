@@ -882,3 +882,185 @@ describe("Luma triage and place-event reports", () => {
     });
   });
 });
+
+describe("main-calendar events in monthly reports", () => {
+  const admin = { userId: "admin", user: { id: "admin", role: "admin" } } as never;
+  const owner = (organizationId: string) =>
+    ({
+      userId: "chicago-owner",
+      user: { id: "chicago-owner", role: "user", name: "Owner" },
+      organization: { activeOrganizationId: organizationId, member: { role: "owner" } },
+    }) as never;
+  const noExternal = () => Effect.succeed({ checkIns: 0, joins: 0, newMembers: 0 });
+  const report = {
+    format: "irl" as const,
+    socialLinks: ["https://example.com/post"],
+    focus: "crypto" as const,
+    audiences: ["developers" as const],
+    audienceOther: "",
+    theme: "A hands-on build night",
+    attendees: 42,
+    slideLinks: [],
+    kpis: ["40 attendees", "12 new members", ""] as [string, string, string],
+    wentWell: "Great energy",
+    improvements: "Start on time",
+    talentAfter: "Follow-up office hours",
+    talentDuring: "Mentors at each table",
+    materialsNeeded: "",
+    hadPartners: false,
+    partners: "",
+    nextActions: "Plan the next meetup",
+    insights: "",
+    mediaLinks: [],
+  };
+  const november = (overrides: Record<string, unknown> = {}) =>
+    lumaEvent({
+      id: "evt-nov",
+      name: "November Chicago meetup",
+      start_at: "2026-11-10T23:00:00Z",
+      end_at: "2026-11-11T01:00:00Z",
+      created_at: "2026-10-20T12:00:00Z",
+      ...overrides,
+    });
+
+  async function activate(db: Database) {
+    await db.update(tenants).set({ orgId: "org-chicago" }).where(eq(tenants.name, "chicago"));
+    await db.update(tenants).set({ orgId: "org-usa" }).where(eq(tenants.name, "usa"));
+    await db.update(tenants).set({ orgId: "org-nyc" }).where(eq(tenants.name, "nyc"));
+    await db.update(nodes).set({ activatedAt: new Date("2026-10-01T00:00:00Z") });
+  }
+
+  async function inDecember(work: () => Promise<void>) {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+    try {
+      await work();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  async function novemberNumbers(discovery: DiscoveryService, nodeId: string, org: string) {
+    const monthly = await Effect.runPromise(
+      discovery.monthlyReport({ nodeId, month: "2026-11" }, owner(org), noExternal),
+    );
+    const rows = await Effect.runPromise(discovery.adminMonthlyReports("2026-11", admin));
+    return {
+      eventsHeld: monthly.stats?.eventsHeld,
+      events: rows.find((row) => row.organizationId === org)?.events,
+    };
+  }
+
+  it("counts a main-calendar event the community reported in its monthly numbers", async () => {
+    const layer = freshLayer();
+    const ids = await run(layer, ({ db }) => seed(db));
+    await run(layer, async ({ discovery, db }) => {
+      await activate(db);
+      await Effect.runPromise(
+        discovery.receiveLumaWebhook(signed({ type: "event.created", data: november() })),
+      );
+      await inDecember(async () => {
+        const [row] = await db.select().from(discoveryActivities);
+        await Effect.runPromise(
+          discovery.saveEventReport({ activityId: row!.id, report }, owner("org-chicago")),
+        );
+        expect(await Effect.runPromise(discovery.adminEvents(admin))).toEqual([
+          expect.objectContaining({ id: row!.id, organizationId: "org-chicago" }),
+        ]);
+        expect(await novemberNumbers(discovery, ids.nodes.chicago, "org-chicago")).toEqual({
+          eventsHeld: 1,
+          events: { ended: 1, reported: 1, toReview: 1 },
+        });
+        const saved = await Effect.runPromise(
+          discovery.saveMonthlyReport(
+            { nodeId: ids.nodes.chicago, month: "2026-11", notes: "A good month" },
+            owner("org-chicago"),
+            noExternal,
+          ),
+        );
+        expect(saved.stats).toMatchObject({ eventsHeld: 1 });
+        expect(await novemberNumbers(discovery, ids.nodes.usa, "org-usa")).toEqual({
+          eventsHeld: 0,
+          events: { ended: 0, reported: 0, toReview: 0 },
+        });
+      });
+    });
+  });
+
+  it("counts an event once when the community owns it and the main calendar lists it", async () => {
+    const layer = freshLayer();
+    const ids = await run(layer, ({ db }) => seed(db));
+    await run(layer, async ({ discovery, db }) => {
+      await activate(db);
+      const own = crypto.randomUUID();
+      await db.insert(discoveryActivities).values({
+        id: own,
+        ownerNodeId: ids.nodes.chicago,
+        canonicalUrl: "https://luma.com/evt-nov",
+        data: {
+          id: own,
+          ownerNodeId: ids.nodes.chicago,
+          nodeIds: [ids.nodes.chicago],
+          kind: "event",
+          title: "November Chicago meetup (community calendar)",
+          summary: "",
+          url: "https://luma.com/evt-nov",
+          source: "Luma · Chicago",
+          publishedAt: "2026-10-20T12:00:00.000Z",
+          startsAt: "2026-11-10T23:00:00.000Z",
+          endsAt: "2026-11-11T01:00:00.000Z",
+          timezone: "America/Chicago",
+          venue: "Chicago",
+          status: "published",
+          luma: { calendarId: "cal-chicago", eventId: "evt-nov" },
+        },
+      });
+      await Effect.runPromise(
+        discovery.receiveLumaWebhook(signed({ type: "event.created", data: november() })),
+      );
+      expect(await db.select().from(discoveryActivities)).toHaveLength(2);
+      await inDecember(async () => {
+        await Effect.runPromise(
+          discovery.saveEventReport({ activityId: own, report }, owner("org-chicago")),
+        );
+        expect(await novemberNumbers(discovery, ids.nodes.chicago, "org-chicago")).toEqual({
+          eventsHeld: 1,
+          events: { ended: 1, reported: 1, toReview: 1 },
+        });
+      });
+    });
+  });
+
+  it("leaves another community's main-calendar event out of the monthly numbers", async () => {
+    const layer = freshLayer();
+    const ids = await run(layer, ({ db }) => seed(db));
+    await run(layer, async ({ discovery, db }) => {
+      await activate(db);
+      await Effect.runPromise(
+        discovery.receiveLumaWebhook(
+          signed({
+            type: "event.created",
+            data: november({
+              id: "evt-nyc",
+              name: "November New York meetup",
+              coordinate: { latitude: 40.71, longitude: -74 },
+              geo_address_json: { city: "New York", region: "New York", country: "United States" },
+            }),
+          }),
+        ),
+      );
+      const [row] = await db.select().from(discoveryActivities);
+      expect(row).toMatchObject({ placeId: ids.places.nyc });
+      await inDecember(async () => {
+        expect(await novemberNumbers(discovery, ids.nodes.chicago, "org-chicago")).toEqual({
+          eventsHeld: 0,
+          events: { ended: 0, reported: 0, toReview: 0 },
+        });
+        expect(await novemberNumbers(discovery, ids.nodes.nyc, "org-nyc")).toEqual({
+          eventsHeld: 1,
+          events: { ended: 1, reported: 0, toReview: 0 },
+        });
+      });
+    });
+  });
+});
