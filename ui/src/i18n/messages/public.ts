@@ -498,6 +498,12 @@ export const publicMessages = createMessageCatalogs(["en", "es", "fr", "zh"], {
     "Connectez un portefeuille NEAR pour placer en staking.",
     "连接 NEAR 钱包以质押。",
   ],
+  "stake.noNearAccount": [
+    "No NEAR account yet? Set one up",
+    "¿Aún no tienes cuenta de NEAR? Configúrala",
+    "Pas encore de compte NEAR ? Configurez-en un",
+    "还没有 NEAR 账户？去设置",
+  ],
   "stake.connectRequired": [
     "Connect a NEAR wallet to stake.",
     "Conecta una cartera NEAR para hacer stake.",

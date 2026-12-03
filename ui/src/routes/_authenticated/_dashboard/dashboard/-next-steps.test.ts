@@ -10,7 +10,7 @@ import {
 const base: NextStepsState = {
   isAnonymous: false,
   hasPasskey: true,
-  hasNear: false,
+  hasNear: true,
   membership: "active",
   communityCount: 0,
   community: null,
@@ -27,7 +27,7 @@ const ids = (state: Partial<NextStepsState>) =>
 
 describe("home next steps", () => {
   it("asks an anonymous user without a sign-in method to save the account first", () => {
-    expect(ids({ isAnonymous: true, hasPasskey: false })[0]).toBe("save-account");
+    expect(ids({ isAnonymous: true, hasPasskey: false, hasNear: false })[0]).toBe("save-account");
     expect(ids({ isAnonymous: true, hasPasskey: false, hasNear: true })).not.toContain(
       "save-account",
     );
@@ -68,11 +68,28 @@ describe("home next steps", () => {
     expect(steps[0]?.description).toBe("See its Overview and Proposals.");
   });
 
-  it("keeps a member who joined without a real email on the same steps", () => {
+  it("asks a member without a NEAR account to set one up before the community steps", () => {
     expect(ids({ community: harbor, hasNear: false, hasPasskey: true })).toEqual([
+      "link-near",
       "open-community",
       "stake",
     ]);
+  });
+
+  it("asks someone who signed in with email or social to get a NEAR account first", () => {
+    const steps = getNextSteps({ ...base, hasNear: false, hasPasskey: false });
+    expect(steps[0]?.id).toBe("link-near");
+    expect(steps[0]?.title).toBe("Get your NEAR account");
+  });
+
+  it("does not ask a guest to link NEAR, only to save the account", () => {
+    const steps = ids({ isAnonymous: true, hasPasskey: false, hasNear: false });
+    expect(steps[0]).toBe("save-account");
+    expect(steps).not.toContain("link-near");
+  });
+
+  it("drops the NEAR step once an account is linked", () => {
+    expect(ids({ community: harbor, hasNear: true })).not.toContain("link-near");
   });
 
   it("keeps the owner steps for owners, with payouts", () => {
@@ -124,6 +141,7 @@ describe("home next steps", () => {
     const steps = ids({
       isAnonymous: true,
       hasPasskey: false,
+      hasNear: false,
       isAdmin: true,
       community: harbor,
       canManageCommunity: true,
@@ -150,7 +168,7 @@ describe("home next steps", () => {
   });
 
   it("puts account safety first and never offers more than five steps", () => {
-    const unsaved = { isAnonymous: true, hasPasskey: false };
+    const unsaved = { isAnonymous: true, hasPasskey: false, hasNear: false };
     const states: Partial<NextStepsState>[] = [
       { ...unsaved, community: harbor, canManageCommunity: true },
       { ...unsaved, community: harbor, inFinanceTeam: true, canOrganizeEvents: true },

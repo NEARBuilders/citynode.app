@@ -80,7 +80,7 @@ describe("Home next steps for a plain member", () => {
     const steps = getNextSteps({
       isAnonymous: false,
       hasPasskey: true,
-      hasNear: false,
+      hasNear: true,
       membership: "active",
       communityCount: 0,
       community: { name: "Harbor", tenantId: "tenant-1" },

@@ -303,6 +303,9 @@ it.each([
   expect(router.state.location.pathname).toBe("/stake");
   expect(await screen.findByTestId("stake.connect-wallet")).toBeTruthy();
   expect(screen.queryByTestId("stake.sign-in")).toBeNull();
+  expect(screen.getByTestId("stake.set-up-near").getAttribute("href")).toBe(
+    "/settings/auth-methods",
+  );
 });
 
 it("navigates from a parent to the child's overview by its place slug", async () => {

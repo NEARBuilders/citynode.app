@@ -26,6 +26,7 @@ import type { NextStep, NextStepId } from "./-next-steps";
 
 const STEP_ICONS: Record<NextStepId, Icon> = {
   "save-account": FingerprintIcon,
+  "link-near": WalletIcon,
   "choose-org": UsersThreeIcon,
   "start-community": RocketLaunchIcon,
   "open-community": NetworkIcon,
@@ -42,6 +43,7 @@ interface StepProps {
 function stepLink(step: NextStep) {
   switch (step.id) {
     case "save-account":
+    case "link-near":
       return <Link to={pluginPath("/settings/auth-methods")} />;
     case "choose-org":
       return <Link to="/orgs" />;

@@ -2,6 +2,7 @@ import type { AppTranslator } from "@/i18n/catalogs";
 import { translateEnglishAppMessage } from "@/i18n/runtime";
 export type NextStepId =
   | "save-account"
+  | "link-near"
   | "choose-org"
   | "start-community"
   | "open-community"
@@ -45,6 +46,15 @@ export function getNextSteps(
       title: t("dashboard.saveAccount"),
       description: t("dashboard.passkeyHint"),
       actionLabel: t("common.addPasskey"),
+    });
+  }
+
+  if (!state.isAnonymous && !state.hasNear) {
+    steps.push({
+      id: "link-near",
+      title: t("dashboard.linkNear"),
+      description: t("dashboard.linkNearHint"),
+      actionLabel: t("dashboard.linkNearAction"),
     });
   }
 
