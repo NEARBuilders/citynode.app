@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DatabaseError } from "@/db";
 import { DatabaseLive } from "@/db/layer";
 import {
+  type TenantEffect,
   TenantsConfigLive,
   TenantsLive,
   type TenantsService,
@@ -274,6 +275,85 @@ describe("TenantsService — domain bindings", () => {
     expect(error).toMatchObject({ code: "CONFLICT", message: "Hostname already in use" });
   });
 
+  it("does not let an unverified binding reserve a custom domain", async () => {
+    const layer = freshLayer();
+    const squatter = await runService(layer, (svc) => svc.createTenant(tenantBase));
+    await runService(layer, (svc) =>
+      svc.createBinding({ tenantId: squatter.id, hostname: "victim.org" }),
+    );
+    await runService(layer, (svc) =>
+      svc.createBinding({ tenantId: squatter.id, hostname: "www.victim.org" }),
+    );
+
+    const spawned = await runService(layer, (svc) =>
+      svc.spawnTenant({
+        name: "Owner",
+        hostname: "victim.org",
+        ownerAccountId: "owner.near",
+        ownerUserId: "owner",
+      }),
+    );
+    expect(spawned.binding).toMatchObject({ hostname: "victim.org", isVerified: false });
+    const added = await runService(layer, (svc) =>
+      svc.createBinding({ tenantId: spawned.tenant.id, hostname: "www.victim.org" }),
+    );
+    expect(added.verificationToken).not.toBe(spawned.binding.verificationToken);
+    expect(await runService(layer, (svc) => svc.listBindings)).toEqual([]);
+  });
+
+  it("drops competing bindings when a domain is verified", async () => {
+    const layer = freshLayer();
+    const squatter = await runService(layer, (svc) => svc.createTenant(tenantBase));
+    const owner = await runService(layer, (svc) =>
+      svc.createTenant({ ...tenantBase, accountId: "owner.near", orgId: "org-owner" }),
+    );
+    const bind = (tenantId: string, hostname: string, isPrimary = false) =>
+      runService(layer, (svc) => svc.createBinding({ tenantId, hostname, isPrimary }));
+    const squatted = await bind(squatter.id, "victim.org", true);
+    await bind(squatter.id, "older.org");
+    await bind(squatter.id, "newer.org");
+    const claim = await bind(owner.id, "victim.org", true);
+
+    vi.mocked(resolveTxt).mockResolvedValue([[`everything-verify=${claim.verificationToken}`]]);
+    await runService(layer, (svc) => svc.verifyCustomDomain(owner.id, claim.id));
+
+    const remaining = await runService(layer, (svc) => svc.listBindingsForTenant(squatter.id));
+    expect(
+      Object.fromEntries(remaining.map((binding) => [binding.hostname, binding.isPrimary])),
+    ).toEqual({ "older.org": true, "newer.org": false });
+    expect(
+      await squashServiceError(layer, (svc) => svc.verifyCustomDomain(squatter.id, squatted.id)),
+    ).toMatchObject({ code: "NOT_FOUND" });
+    expect(
+      await squashServiceError(layer, (svc) =>
+        svc.createBinding({ tenantId: squatter.id, hostname: "victim.org" }),
+      ),
+    ).toMatchObject({ code: "CONFLICT", message: "Hostname already in use" });
+    expect(await runService(layer, (svc) => svc.listBindings)).toMatchObject([
+      { hostname: "victim.org", tenantId: owner.id },
+    ]);
+  });
+
+  it("leaves competing bindings alone when verification fails", async () => {
+    const layer = freshLayer();
+    const first = await runService(layer, (svc) => svc.createTenant(tenantBase));
+    const second = await runService(layer, (svc) =>
+      svc.createTenant({ ...tenantBase, accountId: "second.near", orgId: "org-second" }),
+    );
+    await runService(layer, (svc) =>
+      svc.createBinding({ tenantId: first.id, hostname: "victim.org" }),
+    );
+    const claim = await runService(layer, (svc) =>
+      svc.createBinding({ tenantId: second.id, hostname: "victim.org" }),
+    );
+    vi.mocked(resolveTxt).mockResolvedValue([["everything-verify=wrong"]]);
+
+    expect(
+      await squashServiceError(layer, (svc) => svc.verifyCustomDomain(second.id, claim.id)),
+    ).toMatchObject({ code: "BAD_REQUEST" });
+    expect(await runService(layer, (svc) => svc.listBindingsForTenant(first.id))).toHaveLength(1);
+  });
+
   it("says the tenant already has a primary domain when a second primary binding is created", async () => {
     const layer = freshLayer();
     const tenant = await runService(layer, (svc) => svc.createTenant(tenantBase));
@@ -406,9 +486,9 @@ describe("TenantsService — domain bindings", () => {
       svc.verifyCustomDomain(tenant.id, binding.id),
     );
     expect(error).toMatchObject({ code: "BAD_REQUEST" });
-    expect(
-      await runService(layer, (svc) => svc.resolveBindingByHostname("acme.com")),
-    ).toMatchObject({ isVerified: false, verifiedAt: null });
+    expect(await runService(layer, (svc) => svc.listBindingsForTenant(tenant.id))).toMatchObject([
+      { isVerified: false, verifiedAt: null },
+    ]);
     expect(await runService(layer, (svc) => svc.listBindings)).toEqual([]);
   });
 
@@ -449,18 +529,27 @@ describe("TenantsService — domain bindings", () => {
     ).toMatchObject({ code: "NOT_FOUND" });
   });
 
-  it("resolveBindingByHostname returns the binding for a hostname", async () => {
+  it("resolveBindingByHostname answers only from a verified binding", async () => {
     const layer = freshLayer();
-    const tenant = await runService(layer, (svc) => svc.createTenant(tenantBase));
-    await runService(layer, (svc) =>
-      svc.createBinding({ tenantId: tenant.id, hostname: "acme.com" }),
+    const squatter = await runService(layer, (svc) => svc.createTenant(tenantBase));
+    const owner = await runService(layer, (svc) =>
+      svc.createTenant({ ...tenantBase, accountId: "owner.near", orgId: "org-owner" }),
     );
+    await runService(layer, (svc) =>
+      svc.createBinding({ tenantId: squatter.id, hostname: "acme.com" }),
+    );
+    const binding = await runService(layer, (svc) =>
+      svc.createBinding({ tenantId: owner.id, hostname: "acme.com" }),
+    );
+    const resolve = (hostname: string) =>
+      runService(layer, (svc) => svc.resolveBindingByHostname(hostname));
+    expect(await resolve("acme.com")).toBeNull();
 
-    const found = await runService(layer, (svc) => svc.resolveBindingByHostname("acme.com"));
-    expect(found?.tenantId).toBe(tenant.id);
+    vi.mocked(resolveTxt).mockResolvedValue([[`everything-verify=${binding.verificationToken}`]]);
+    await runService(layer, (svc) => svc.verifyCustomDomain(owner.id, binding.id));
 
-    const missing = await runService(layer, (svc) => svc.resolveBindingByHostname("nope.com"));
-    expect(missing).toBeNull();
+    expect(await resolve("acme.com")).toMatchObject({ id: binding.id, tenantId: owner.id });
+    expect(await resolve("nope.com")).toBeNull();
   });
 });
 
@@ -536,8 +625,7 @@ describe("TenantsService — reserved gateway hostnames", () => {
     ownerUserId: "reserved-user",
   };
 
-  function gatewayLayer() {
-    const dir = mkdtempSync(join(tmpdir(), "api-tenants-"));
+  function gatewayLayer(dir = mkdtempSync(join(tmpdir(), "api-tenants-"))) {
     activeDir = dir;
     return TenantsLive.pipe(
       Layer.provide(TenantsConfigLive(["citynode.app", "testnet.citynode.app"])),
@@ -545,6 +633,63 @@ describe("TenantsService — reserved gateway hostnames", () => {
       Layer.provide(Layer.succeed(PluginIdTag, "api")),
     );
   }
+
+  it.each([
+    "chicago",
+    "chicago.citynode.app",
+  ])("keeps the routed hostname %s with whoever bound it first", async (hostname) => {
+    const layer = gatewayLayer();
+    const spawnFor = (owner: string) => (svc: TenantsService) =>
+      svc.spawnTenant({
+        name: owner,
+        hostname,
+        ownerAccountId: `${owner}.near`,
+        ownerUserId: owner,
+      });
+    await runService(layer, spawnFor("first"));
+    const second = await runService(layer, (svc) => svc.createTenant(baseInput));
+    const inUse = { code: "CONFLICT", message: "Hostname already in use" };
+
+    expect(await squashServiceError(layer, spawnFor("second"))).toMatchObject(inUse);
+    expect(
+      await squashServiceError(layer, (svc) =>
+        svc.createBinding({ tenantId: second.id, hostname }),
+      ),
+    ).toMatchObject(inUse);
+    expect(await runService(layer, (svc) => svc.listBindings)).toHaveLength(1);
+    expect(await runService(layer, (svc) => svc.listAllTenants)).toHaveLength(2);
+  });
+
+  it.each([
+    "createBinding",
+    "spawnTenant",
+  ] as const)("%s leaves an unverified platform hostname with its holder", async (route) => {
+    const hostname = "old.citynode.app";
+    const before = freshLayer();
+    const first = await runService(before, (svc) => svc.createTenant(baseInput));
+    const held = await runService(before, (svc) =>
+      svc.createBinding({ tenantId: first.id, hostname }),
+    );
+    expect(held.isVerified).toBe(false);
+
+    const layer = gatewayLayer(activeDir!);
+    const second = await runService(layer, (svc) =>
+      svc.createTenant({ ...baseInput, accountId: "second.near", orgId: "org-second" }),
+    );
+    const claim = (svc: TenantsService): TenantEffect<unknown> =>
+      route === "spawnTenant"
+        ? svc.spawnTenant({ ...spawnInput, hostname })
+        : svc.createBinding({ tenantId: second.id, hostname });
+    const error = await squashServiceError(layer, claim);
+
+    expect(error).toMatchObject({ code: "CONFLICT", message: "Hostname already in use" });
+    expect(await runService(layer, (svc) => svc.listBindingsForTenant(first.id))).toMatchObject([
+      { id: held.id },
+    ]);
+    expect(await runService(layer, (svc) => svc.resolveBindingByHostname(hostname))).toMatchObject({
+      id: held.id,
+    });
+  });
 
   it.each([
     "www.citynode.app",

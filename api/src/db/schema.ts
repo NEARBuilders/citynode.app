@@ -129,6 +129,8 @@ export const validators = pgTable(
 );
 
 export const ONE_PRIMARY_BINDING_INDEX = "domain_bindings_one_primary_per_tenant_idx";
+export const RESERVED_HOSTNAME_INDEX = "domain_bindings_reserved_hostname_idx";
+export const TENANT_HOSTNAME_INDEX = "domain_bindings_tenant_hostname_idx";
 
 export const domainBindings = pgTable(
   "domain_bindings",
@@ -137,7 +139,7 @@ export const domainBindings = pgTable(
     tenantId: uuid("tenant_id")
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
-    hostname: text("hostname").notNull().unique(),
+    hostname: text("hostname").notNull(),
     isPrimary: boolean("is_primary").default(false).notNull(),
     isVerified: boolean("is_verified").default(false).notNull(),
     verificationToken: text("verification_token").notNull(),
@@ -147,6 +149,11 @@ export const domainBindings = pgTable(
   },
   (table) => ({
     tenantIdx: index("domain_bindings_tenant_idx").on(table.tenantId),
+    hostnameIdx: index("domain_bindings_hostname_idx").on(table.hostname),
+    tenantHostnameIdx: uniqueIndex(TENANT_HOSTNAME_INDEX).on(table.tenantId, table.hostname),
+    reservedHostnameIdx: uniqueIndex(RESERVED_HOSTNAME_INDEX)
+      .on(table.hostname)
+      .where(sql`is_verified = true OR hostname NOT LIKE '%.%'`),
     onePrimaryPerTenantIdx: uniqueIndex(ONE_PRIMARY_BINDING_INDEX)
       .on(table.tenantId)
       .where(sql`is_primary = true`),

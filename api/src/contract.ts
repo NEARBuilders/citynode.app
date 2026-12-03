@@ -838,7 +838,7 @@ export const contract = oc.router({
     })
     .input(z.object({ tenantId: z.string(), bindingId: z.string() }))
     .output(TenantBindingRecordSchema)
-    .errors({ UNAUTHORIZED, FORBIDDEN, NOT_FOUND, BAD_REQUEST }),
+    .errors({ UNAUTHORIZED, FORBIDDEN, NOT_FOUND, BAD_REQUEST, CONFLICT }),
 
   deleteBinding: oc
     .route({
@@ -869,8 +869,8 @@ export const contract = oc.router({
       path: "/tenants/bindings/resolve",
       summary: "Resolve a binding by hostname",
       description:
-        "Public — returns the binding record for a hostname (used by the host resolver). " +
-        "The DNS verification token is never included.",
+        "Public — returns the binding that holds a hostname: a verified one, or the holder of a " +
+        "platform alias or platform hostname. The DNS verification token is never included.",
     })
     .input(z.object({ hostname: z.string() }))
     .output(TenantBindingPublicSchema.nullable()),
