@@ -167,7 +167,7 @@ export function ActivityEditor({
           {translate(reported.has(a.id) ? "events.editReport" : "events.submitReport")}
         </Button>
       )}
-      {canOnboard && a.ownerNodeId && a.kind === "event" && a.status !== "cancelled" && (
+      {canOnboard && a.kind === "event" && a.status !== "cancelled" && (
         <DropdownMenu>
           <DropdownMenuTrigger
             render={

@@ -63,6 +63,28 @@ describe("EventOnboardingPanel", () => {
     expect(row.textContent).toContain("4 of 300 joined · No expiry");
   });
 
+  it("offers a station for an upcoming main-calendar event", async () => {
+    const startsAt = new Date(Date.now() + 86_400_000).toISOString();
+    api.listDiscoveryActivities.mockResolvedValue([
+      {
+        id: "main-1",
+        ownerNodeId: null,
+        nodeIds: ["node-1"],
+        kind: "event",
+        status: "published",
+        title: "Main Calendar Meetup",
+        startsAt,
+        endsAt: startsAt,
+        timezone: "UTC",
+      },
+    ]);
+    api.auth.listOnboardingCodes.mockResolvedValue([]);
+
+    renderPanel();
+
+    expect(await screen.findByTestId("discovery-start-onboarding-main-1")).toBeTruthy();
+  });
+
   it("keeps the time left for a station that expires", async () => {
     api.listDiscoveryActivities.mockResolvedValue([]);
     api.auth.listOnboardingCodes.mockResolvedValue([
