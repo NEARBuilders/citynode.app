@@ -2203,6 +2203,16 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
         return yield* Effect.fail(
           new ORPCError("BAD_REQUEST", {
             message: "This month's report closed at the end of the following month",
+            data: {
+              invalidFields: ["month"],
+              validationErrors: [
+                {
+                  field: "month",
+                  message: "This month's report has closed",
+                  code: "REPORT_CLOSED",
+                },
+              ],
+            },
           }),
         );
       }

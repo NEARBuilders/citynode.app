@@ -5,6 +5,7 @@ import {
   AuthClientError,
   appErrorMessage,
   isPermissionError,
+  isReportClosedError,
   isSessionError,
   isWalletCancelled,
   leaveOrganizationError,
@@ -156,5 +157,24 @@ describe("localized action failures", () => {
     expect(
       appErrorMessage({ code: "BAD_REQUEST", data: { invalidFields: ["accountId"] } }, t),
     ).toBe("error.action");
+  });
+
+  it("recognises a monthly report that closed before it was saved", () => {
+    const closed = {
+      code: "BAD_REQUEST",
+      data: {
+        invalidFields: ["month"],
+        validationErrors: [{ field: "month", message: "x", code: "REPORT_CLOSED" }],
+      },
+    };
+    expect(isReportClosedError(closed)).toBe(true);
+    expect(
+      isReportClosedError({
+        code: "BAD_REQUEST",
+        data: { validationErrors: [{ field: "accountId", code: "STAKING_POOL_NOT_APPROVED" }] },
+      }),
+    ).toBe(false);
+    expect(isReportClosedError({ code: "BAD_REQUEST", message: "closed" })).toBe(false);
+    expect(isReportClosedError({ ...closed, code: "CONFLICT" })).toBe(false);
   });
 });
