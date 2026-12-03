@@ -366,3 +366,6 @@ packages/every-plugin/src/**/*.d.ts.map
 Dockerfile.railway
 infra/.alchemy/
 .neon
+
+# regression-only community docs fixtures installed by tests/regression/lib/start-stack.mjs
+ui/src/content/communities/00000496-*/

@@ -102,7 +102,7 @@ export async function seedTenant(input) {
 }
 
 export async function seedNode(input) {
-  const { tenantId, slug, name, kind = "city", parentId = null } = input;
+  const { id: requestedId = null, tenantId, slug, name, kind = "city", parentId = null } = input;
   if (!tenantId) throw new Error("seedNode requires tenantId");
   if (!slug) throw new Error("seedNode requires slug");
   if (!name) throw new Error("seedNode requires name");
@@ -135,6 +135,11 @@ export async function seedNode(input) {
       [slug],
     );
     if (existing.rows.length > 0) {
+      if (requestedId && existing.rows[0].id !== requestedId) {
+        throw new Error(
+          `seedNode: slug "${slug}" already belongs to node ${existing.rows[0].id}, not the requested ${requestedId}`,
+        );
+      }
       return { id: existing.rows[0].id, slug, name, tenantId, reused: true };
     }
 
@@ -146,7 +151,7 @@ export async function seedNode(input) {
       "INSERT INTO places (slug, name, parent_id) VALUES ($1, $2, $3) ON CONFLICT (slug) DO UPDATE SET slug = EXCLUDED.slug RETURNING id",
       [slug, name, parentPlace ?? null],
     );
-    const id = randomId();
+    const id = requestedId ?? randomId();
     await client.query(
       "INSERT INTO nodes (id, place_id, tenant_id, activated_at, metadata) VALUES ($1, $2, $3, now(), $4::jsonb)",
       [id, place.rows[0].id, tenantId, JSON.stringify({ kind })],

@@ -20,6 +20,12 @@ import { teamWorkspaceQueryKey } from "@/lib/team-workspace";
 import { Route as StakeRoute } from "../stake";
 import { Route } from "./$slug";
 
+const { communityPages } = vi.hoisted(() => ({
+  communityPages: {} as Record<string, () => Promise<string>>,
+}));
+
+vi.mock("@/lib/community-docs-source", () => ({ bundledCommunityPageSource: communityPages }));
+
 const parent = {
   id: "00000000-0000-4000-8000-000000000001",
   parentId: null,
@@ -68,6 +74,7 @@ afterEach(() => {
   nodeDaos.clear();
   collectibles.clear();
   joinStates.clear();
+  for (const key of Object.keys(communityPages)) delete communityPages[key];
 });
 
 function communityBuilders(path: string, overrides: Record<string, unknown> = {}) {
@@ -579,6 +586,22 @@ it("links to the Node DAO's proposals only when the community has one", async ()
   await showNode("/n/chicago");
   expect(await screen.findByRole("heading", { name: "Chicago", level: 1 })).toBeTruthy();
   expect(screen.queryByTestId("node-page.proposals")).toBeNull();
+});
+
+it("links to the community's docs only when it has published pages", async () => {
+  communityPages[`../content/communities/${parent.id}/how-we-run.txt`] = () =>
+    Promise.resolve("# How we run\n\nVolunteers.");
+  mockApi();
+  await showNode("/n/illinois");
+  const link = await screen.findByTestId("node-page.docs");
+  expect(link.getAttribute("href")).toBe("/n/illinois/docs");
+  expect(link.textContent).toBe("Docs");
+
+  cleanup();
+  mockApi();
+  await showNode("/n/chicago");
+  expect(await screen.findByRole("heading", { name: "Chicago", level: 1 })).toBeTruthy();
+  expect(screen.queryByTestId("node-page.docs")).toBeNull();
 });
 
 it("shows the community's membership and event ShardDogs, each linking to ShardDog", async () => {

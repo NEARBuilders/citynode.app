@@ -1,0 +1,24 @@
+# CI Docs Verification Guide
+
+This is a temporary test-only document for Issue #496.
+
+Unique marker: COMMUNITY_DOCS_REAL_HOST_VERIFIED_496
+
+## Verification section
+
+- First documentation item
+- Second documentation item
+
+[Example link](https://example.com)
+
+## Layout section
+
+A long unbroken address: https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+| Column one | Column two | Column three | Column four |
+|---|---|---|---|
+| aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb | cccccccccccccccccccc | dddddddddddddddddddd |
+
+```text
+const veryLongCodeLine = someFunction(argumentOne, argumentTwo, argumentThree, argumentFour, argumentFive);
+```
