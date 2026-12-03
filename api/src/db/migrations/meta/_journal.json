@@ -190,6 +190,13 @@
       "when": 1795768604243,
       "tag": "0026_keep-event-reports",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796048839002,
+      "tag": "0027_event-link-per-community",
+      "breakpoints": true
     }
   ]
 }
