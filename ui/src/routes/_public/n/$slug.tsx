@@ -188,9 +188,9 @@ function NodePage() {
             <Badge variant="success">{translate("community.recentlyActive")}</Badge>
           )}
         </div>
-        <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
-          <div className="flex min-w-0 flex-col gap-3">
-            <h1 className="text-3xl font-semibold wrap-anywhere text-foreground sm:text-4xl">
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex min-w-0 flex-col gap-3 lg:flex-1" data-testid="node-page.title">
+            <h1 className="text-3xl font-semibold wrap-break-word text-foreground sm:text-4xl">
               {node.name}
             </h1>
             {profile?.summary ? (
@@ -201,7 +201,10 @@ function NodePage() {
               <p className="text-sm break-all text-muted-foreground">{hostname}</p>
             )}
           </div>
-          <div className="flex flex-col gap-3 sm:shrink-0 sm:flex-row">
+          <div
+            className="flex flex-col gap-3 sm:flex-row sm:flex-wrap lg:max-w-1/2 lg:justify-end"
+            data-testid="node-page.actions"
+          >
             <CommunityJoinControl join={join} slug={node.slug} nodeName={node.name} />
             {validators.length > 0 && (
               <Button

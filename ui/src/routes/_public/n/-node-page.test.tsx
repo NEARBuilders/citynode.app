@@ -549,6 +549,24 @@ it.each([
   expect(screen.queryByTestId("node-page.join-at-event")).toBeNull();
 });
 
+it("puts a member's header actions under the title until wide screens, wrapping them", async () => {
+  mockApi([parent, child], child.id);
+  joinStates.set(child.id, { joinable: true, member: true });
+  await showNode("/n/chicago", true);
+  await screen.findByTestId("node-page.joined");
+  const title = screen.getByTestId("node-page.title");
+  const actions = screen.getByTestId("node-page.actions");
+  const row = title.parentElement;
+  expect(row?.className.split(" ")).toEqual(expect.arrayContaining(["flex-col", "lg:flex-row"]));
+  expect(row?.className).not.toMatch(/\bsm:flex-row\b/);
+  expect(title.className.split(" ")).toEqual(expect.arrayContaining(["min-w-0", "lg:flex-1"]));
+  expect(screen.getByRole("heading", { level: 1 }).className).not.toContain("wrap-anywhere");
+  expect(actions.className.split(" ")).toEqual(
+    expect.arrayContaining(["sm:flex-wrap", "lg:max-w-1/2"]),
+  );
+  expect(actions.className).not.toContain("shrink-0");
+});
+
 it("still shows the community when its public listing can't be read", async () => {
   mockApi();
   listings.set(child.id, "fail");
