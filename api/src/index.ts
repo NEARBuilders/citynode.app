@@ -22,7 +22,8 @@ import { type AuthClient, communityJoinCode } from "./lib/community-join-code";
 import { ContextSchema } from "./lib/context";
 import { MEMBER_PAGE_SIZE } from "./lib/member-pages";
 import {
-  grantApplicantAdmin,
+  assertOfficialDaoLinkable,
+  linkedOfficialDao,
   linkOfficialDao,
   officialDaoOf,
   parseOfficialApplication,
@@ -2673,7 +2674,7 @@ export default createPlugin.withPlugins<PluginsClient>()({
               }),
             );
           }
-          if (proposal.reviewStatus !== "pending") {
+          if (proposal.reviewStatus !== "pending" && proposal.reviewStatus !== "approved") {
             return yield* Effect.fail(
               new ORPCError("BAD_REQUEST", { message: "This application is already decided" }),
             );
@@ -2682,36 +2683,55 @@ export default createPlugin.withPlugins<PluginsClient>()({
             try: () => parseOfficialApplication(proposal.payload, proposal.entityId),
             catch: failure("Could not read the application"),
           });
-          const link = yield* Effect.tryPromise({
-            try: async () => {
-              const community = await resolveApplicationCommunity(services, application);
-              return linkOfficialDao(services, auth, {
-                community,
+          const resolved = yield* Effect.tryPromise({
+            try: () => resolveApplicationCommunity(services, application),
+            catch: failure("Could not check the community"),
+          });
+          const alreadyLinked =
+            proposal.reviewStatus === "approved"
+              ? linkedOfficialDao(resolved, application.accountId)
+              : null;
+          if (alreadyLinked) return alreadyLinked;
+          yield* Effect.tryPromise({
+            try: () =>
+              assertOfficialDaoLinkable(auth, {
+                community: resolved,
                 daoAccountId: application.accountId,
                 reviewerUserId,
-              });
-            },
-            catch: failure("Could not link the DAO to the community"),
-          });
-          yield* Effect.tryPromise({
-            try: () =>
-              proposalsClient.approve({
-                pluginId: "node",
-                entityId: proposal.entityId,
-                expectedUpdatedAt: proposal.updatedAt,
               }),
-            catch: failure("Could not approve the application"),
+            catch: failure("Could not check the community"),
           });
-          yield* Effect.tryPromise({
+          if (proposal.reviewStatus === "pending") {
+            yield* Effect.tryPromise({
+              try: () =>
+                proposalsClient.approve({
+                  pluginId: "node",
+                  entityId: proposal.entityId,
+                  expectedUpdatedAt: proposal.updatedAt,
+                }),
+              catch: failure("Could not approve the application"),
+            });
+          }
+          const finishHint = "The application is approved. Approve it again to finish linking.";
+          const conflictHint =
+            "The application is approved, but the community holds a different DAO. Resolve that by hand.";
+          return yield* Effect.tryPromise({
             try: () =>
-              grantApplicantAdmin(auth, {
-                organizationId: link.organizationId,
-                applicantUserId: application.applicantUserId,
+              linkOfficialDao(services, auth, {
+                community: resolved,
+                daoAccountId: application.accountId,
                 reviewerUserId,
+                applicantUserId: application.applicantUserId,
               }),
-            catch: failure("Could not make the applicant an admin"),
+            catch: (error) =>
+              error instanceof ORPCError
+                ? new ORPCError(error.code, {
+                    message: `${error.message}. ${error.code === "CONFLICT" ? conflictHint : finishHint}`,
+                  })
+                : new ORPCError("INTERNAL_SERVER_ERROR", {
+                    message: `Could not link the DAO to the community. ${finishHint}`,
+                  }),
           });
-          return link;
         }),
 
       listNodes: builder.listNodes.effect(function* ({ input, context }) {

@@ -99,6 +99,28 @@ export async function grantApplicantAdmin(
   await ensureOrganizationAdmin(auth, input.organizationId, input.applicantUserId);
 }
 
+function refuseOtherDao(linkedAccountId: string | null | undefined, daoAccountId: string) {
+  if (linkedAccountId && linkedAccountId !== daoAccountId) {
+    throw new ORPCError("CONFLICT", {
+      message: `This community is already linked to ${linkedAccountId}`,
+    });
+  }
+}
+
+export async function assertOfficialDaoLinkable(
+  auth: AuthClient,
+  input: {
+    community: NodeRecord & { orgId: string };
+    daoAccountId: string;
+    reviewerUserId: string;
+  },
+) {
+  refuseOtherDao(officialDaoOf(input.community)?.daoAccountId, input.daoAccountId);
+  await ensureOrganizationAdmin(auth, input.community.orgId, input.reviewerUserId);
+  const linked = await auth.getDao({ organizationId: input.community.orgId });
+  refuseOtherDao(linked.daoAccountId, input.daoAccountId);
+}
+
 export async function linkOfficialDao(
   deps: OfficialApplicationDeps,
   auth: AuthClient,
@@ -106,24 +128,23 @@ export async function linkOfficialDao(
     community: NodeRecord & { orgId: string };
     daoAccountId: string;
     reviewerUserId: string;
+    applicantUserId?: string;
   },
 ): Promise<OfficialDaoLink> {
   const organizationId = input.community.orgId;
   const network = resolveNetwork(input.daoAccountId);
-  const refuseOtherDao = (daoAccountId: string | null | undefined) => {
-    if (daoAccountId && daoAccountId !== input.daoAccountId) {
-      throw new ORPCError("CONFLICT", {
-        message: `This community is already linked to ${daoAccountId}`,
-      });
-    }
-  };
-  refuseOtherDao(officialDaoOf(input.community)?.daoAccountId);
+  refuseOtherDao(officialDaoOf(input.community)?.daoAccountId, input.daoAccountId);
   await ensureOrganizationAdmin(auth, organizationId, input.reviewerUserId);
   const linked = await auth.getDao({ organizationId });
-  refuseOtherDao(linked.daoAccountId);
+  refuseOtherDao(linked.daoAccountId, input.daoAccountId);
   if (linked.daoAccountId !== input.daoAccountId || linked.daoNetwork !== network) {
     await auth.linkDao({ organizationId, daoAccountId: input.daoAccountId, daoNetwork: network });
   }
+  await grantApplicantAdmin(auth, {
+    organizationId,
+    applicantUserId: input.applicantUserId,
+    reviewerUserId: input.reviewerUserId,
+  });
   await Effect.runPromise(
     deps.nodes.recordOfficialDao(input.community.id, {
       accountId: input.daoAccountId,
@@ -135,6 +156,20 @@ export async function linkOfficialDao(
     organizationId,
     daoAccountId: input.daoAccountId,
     network,
+  };
+}
+
+export function linkedOfficialDao(
+  community: NodeRecord & { orgId: string },
+  daoAccountId: string,
+): OfficialDaoLink | null {
+  const recorded = officialDaoOf(community);
+  if (recorded?.daoAccountId !== daoAccountId) return null;
+  return {
+    nodeId: community.id,
+    organizationId: community.orgId,
+    daoAccountId,
+    network: recorded.network,
   };
 }
 
