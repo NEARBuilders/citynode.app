@@ -1107,11 +1107,57 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
     return saved.length ? "imported" : "skipped";
   }
 
+  const calendarTaken = () =>
+    new ORPCError("CONFLICT", {
+      message: "This Luma calendar is already connected to another community.",
+    });
+
+  async function calendarsHeldElsewhere(
+    reader: Database | Tx,
+    nodeId: string,
+    calendarIds?: readonly string[],
+  ): Promise<Set<string>> {
+    if (calendarIds?.length === 0) return new Set();
+    const [target] = await reader
+      .select({ tenantId: nodes.tenantId })
+      .from(nodes)
+      .where(eq(nodes.id, nodeId));
+    const rows = await reader
+      .select({
+        calendarId: discoveryLumaConnections.calendarId,
+        nodeId: discoveryLumaConnections.nodeId,
+        tenantId: nodes.tenantId,
+      })
+      .from(discoveryLumaConnections)
+      .innerJoin(nodes, eq(nodes.id, discoveryLumaConnections.nodeId))
+      .where(
+        calendarIds ? inArray(discoveryLumaConnections.calendarId, [...calendarIds]) : undefined,
+      );
+    const held = new Set(rows.filter((row) => row.nodeId === nodeId).map((row) => row.calendarId));
+    const sameCommunity = (tenantId: string | null) =>
+      !!tenantId && !!target?.tenantId && tenantId === target.tenantId;
+    return new Set(
+      rows
+        .filter(
+          (row) =>
+            row.nodeId !== nodeId && !sameCommunity(row.tenantId) && !held.has(row.calendarId),
+        )
+        .map((row) => row.calendarId),
+    );
+  }
+
   function connectCalendar(input: { nodeId: string; calendarId: string }, actorId: string) {
     return query(async () => {
+      if ((await calendarsHeldElsewhere(db, input.nodeId, [input.calendarId])).size > 0)
+        throw calendarTaken();
       const snapshot = await luma.snapshot(input.calendarId);
       return db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtext(${`luma-calendar:${input.calendarId}`}))`,
+        );
         await tx.select().from(nodes).where(eq(nodes.id, input.nodeId)).for("update");
+        if ((await calendarsHeldElsewhere(tx, input.nodeId, [input.calendarId])).size > 0)
+          throw calendarTaken();
         const existing = await tx
           .select()
           .from(discoveryActivities)
@@ -1358,9 +1404,18 @@ function createDiscovery(db: Database, config: DiscoveryConfig) {
           .where(eq(discoveryLumaConnections.nodeId, nodeId)),
       );
       const listed = yield* query(() => luma.list());
+      const heldElsewhere = yield* query(() =>
+        calendarsHeldElsewhere(
+          db,
+          nodeId,
+          listed.calendars.map((calendar) => calendar.id),
+        ),
+      );
       return {
         ...listed,
-        calendars: listed.calendars.filter((calendar) => calendar.id !== lumaMainCalendarId),
+        calendars: listed.calendars.filter(
+          (calendar) => calendar.id !== lumaMainCalendarId && !heldElsewhere.has(calendar.id),
+        ),
         connection: connection
           ? {
               calendarId: connection.calendarId,

@@ -79,14 +79,14 @@ async function community() {
   return { id, org, node, owner: await getPluginClient(orgContext(`owner-${id}`, org)) };
 }
 
-function stubLuma() {
+function stubLuma(calendarId = "cal-organizers") {
   const realFetch = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.origin !== "https://public-api.luma.com") return realFetch(input, init);
     return Response.json(
       url.pathname === "/v1/calendars/get"
-        ? { id: "cal-organizers", name: "Organizers", url: "https://luma.com/organizers" }
+        ? { id: calendarId, name: "Organizers", url: "https://luma.com/organizers" }
         : {
             entries: [
               {
@@ -185,13 +185,14 @@ describe("events-area organizers", () => {
   });
 
   it("shows members without the events area only published events and refuses changes", async () => {
-    stubLuma();
     const { id, org, node, owner } = await community();
+    const calendarId = `cal-organizers-${id}`;
+    stubLuma(calendarId);
     const draft = await owner.saveDiscoveryActivity(eventInput(node.id));
     const published = await owner.saveDiscoveryActivity(
       eventInput(node.id, { title: "Open night", status: "published" }),
     );
-    await owner.importDiscoveryLuma({ nodeId: node.id, calendarId: "cal-organizers" });
+    await owner.importDiscoveryLuma({ nodeId: node.id, calendarId });
     const imported = (await owner.listDiscoveryActivities({ nodeId: node.id })).find((a) => a.luma);
     const members = [
       await getPluginClient(orgContext(`plain-${id}`, org, "member")),
@@ -211,7 +212,7 @@ describe("events-area organizers", () => {
         member.saveDiscoveryActivity({ ...eventInput(node.id), id: draft.id, title: "Edited" }),
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
       await expect(
-        member.importDiscoveryLuma({ nodeId: node.id, calendarId: "cal-organizers" }),
+        member.importDiscoveryLuma({ nodeId: node.id, calendarId }),
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
       await expect(member.disconnectDiscoveryLuma({ nodeId: node.id })).rejects.toMatchObject({
         code: "FORBIDDEN",
