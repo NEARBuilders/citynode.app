@@ -37,7 +37,7 @@ import {
   adminNodeListQueryOptions,
 } from "@/lib/queries/nodes";
 import { humanize, ListSkeleton, tenantStatusTone } from "../-admin-ui";
-import { JoinCodeBadge } from "./-community-join-repair";
+import { JoinCodeBadge } from "./-community-join-code";
 import { filterNodeRows } from "./-node-management";
 
 type AdminNodeSearch = {
